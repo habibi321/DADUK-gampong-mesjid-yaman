@@ -1,5 +1,6 @@
 import os
 import io
+import base64
 import sqlite3
 import hashlib
 import tempfile
@@ -15,81 +16,100 @@ from openpyxl.utils import get_column_letter
 # KONFIGURASI HALAMAN & TEMA RESPONSIF
 # ==========================================
 st.set_page_config(
-    page_title="SIG Kependudukan & Aset Gampong Mesjid Yaman",
+    page_title="Data Penduduk & Aset Gampong Mesjid Yaman",
     page_icon="🕌",
     layout="wide",
     initial_sidebar_state="auto",
 )
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_EXCEL = os.path.join(BASE_DIR, "data_warga_mesjidyaman.xlsx")
+HEADER_IMAGE_CANDIDATES = [
+    os.path.join(BASE_DIR, "header_gampong.jpg"),
+    os.path.join(BASE_DIR, "header_gampong.jpeg"),
+    os.path.join(BASE_DIR, "header_gampong.png"),
+    os.path.join(BASE_DIR, "IMG_20231101_114248.jpg"),
+]
+
+
+def get_header_image_data_uri() -> str:
+    """Membaca file foto header dari repositori dan mengubahnya menjadi Data URI base64."""
+    for path in HEADER_IMAGE_CANDIDATES:
+        if os.path.exists(path):
+            ext = os.path.splitext(path)[1].lower().replace(".", "")
+            mime = "jpeg" if ext in ("jpg", "jpeg") else ext
+            with open(path, "rb") as f:
+                encoded = base64.b64encode(f.read()).decode("utf-8")
+            return f"data:image/{mime};base64,{encoded}"
+    return ""
+
 
 def inject_custom_css():
     st.markdown("""
     <style>
-        /* Font & Latar Belakang Umum */
         .block-container {
-            padding-top: 1.4rem;
+            padding-top: 1.3rem;
             padding-bottom: 2.5rem;
             max-width: 1320px;
         }
-
-        /* Hero Banner Utama */
         .hero-banner {
-            background: linear-gradient(135deg, #0f4c3a 0%, #1b6b52 55%, #238567 100%);
-            padding: 1.4rem 1.75rem;
+            background-size: cover;
+            background-position: center 35%;
+            padding: 2.2rem 1.85rem;
             border-radius: 16px;
             color: #ffffff;
             margin-bottom: 1.25rem;
-            box-shadow: 0 8px 24px rgba(15, 76, 58, 0.16);
-            border: 1px solid rgba(255, 255, 255, 0.12);
+            box-shadow: 0 10px 28px rgba(15, 76, 58, 0.22);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            position: relative;
+            overflow: hidden;
         }
         .hero-badge {
             display: inline-block;
-            background: rgba(255, 255, 255, 0.18);
-            padding: 0.25rem 0.75rem;
+            background: rgba(15, 76, 58, 0.85);
+            border: 1px solid rgba(255, 255, 255, 0.35);
+            padding: 0.3rem 0.85rem;
             border-radius: 999px;
             font-size: 0.78rem;
-            font-weight: 600;
-            letter-spacing: 0.3px;
-            margin-bottom: 0.5rem;
-        }
-        .hero-title {
-            font-size: 1.55rem;
             font-weight: 700;
-            margin: 0 0 0.3rem 0;
-            line-height: 1.25;
+            letter-spacing: 0.4px;
+            margin-bottom: 0.65rem;
             color: #ffffff;
         }
-        .hero-subtitle {
-            font-size: 0.92rem;
-            margin: 0;
-            opacity: 0.92;
-            color: #e6f4ef;
+        .hero-title {
+            font-size: 1.7rem;
+            font-weight: 800;
+            margin: 0 0 0.35rem 0;
+            line-height: 1.25;
+            color: #ffffff;
+            text-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
         }
-
-        /* Kartu Statistik Responsif */
+        .hero-subtitle {
+            font-size: 0.95rem;
+            margin: 0;
+            color: #f1f5f9;
+            font-weight: 500;
+            text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+        }
         .stat-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
             gap: 0.85rem;
             margin-bottom: 1.2rem;
         }
         .stat-card {
             background: #ffffff;
             border: 1px solid #e2e8f0;
-            border-radius: 14px;
-            padding: 1rem 1.15rem;
-            box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
-            transition: transform 0.15s ease, box-shadow 0.15s ease;
-        }
-        .stat-card:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
+            border-left: 4px solid #0f4c3a;
+            border-radius: 12px;
+            padding: 0.95rem 1.15rem;
+            box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
         }
         .stat-label {
             font-size: 0.8rem;
             color: #64748b;
             font-weight: 600;
-            margin-bottom: 0.25rem;
+            margin-bottom: 0.2rem;
         }
         .stat-value {
             font-size: 1.45rem;
@@ -100,14 +120,12 @@ def inject_custom_css():
         .stat-desc {
             font-size: 0.75rem;
             color: #94a3b8;
-            margin-top: 0.25rem;
+            margin-top: 0.2rem;
         }
-
-        /* Legenda Peta Responsif */
         .legend-bar {
             display: flex;
             flex-wrap: wrap;
-            gap: 0.65rem;
+            gap: 0.6rem;
             background: #f8fafc;
             border: 1px solid #e2e8f0;
             padding: 0.65rem 1rem;
@@ -126,8 +144,6 @@ def inject_custom_css():
             border: 1px solid #e2e8f0;
             font-weight: 500;
         }
-
-        /* Penyesuaian Tab & Tombol */
         .stTabs [data-baseweb="tab-list"] {
             gap: 6px;
             flex-wrap: wrap;
@@ -141,23 +157,21 @@ def inject_custom_css():
             border-radius: 10px;
             font-weight: 600;
         }
-
-        /* Responsif Layar HP */
         @media (max-width: 768px) {
             .block-container {
-                padding-top: 0.9rem;
-                padding-left: 0.85rem;
-                padding-right: 0.85rem;
+                padding-top: 0.85rem;
+                padding-left: 0.8rem;
+                padding-right: 0.8rem;
             }
             .hero-banner {
-                padding: 1.1rem 1.15rem;
+                padding: 1.35rem 1.15rem;
                 border-radius: 12px;
             }
             .hero-title {
-                font-size: 1.2rem;
+                font-size: 1.25rem;
             }
             .hero-subtitle {
-                font-size: 0.82rem;
+                font-size: 0.83rem;
             }
             .stat-grid {
                 grid-template-columns: repeat(2, 1fr);
@@ -175,36 +189,43 @@ inject_custom_css()
 
 
 def render_hero(badge: str, title: str, subtitle: str):
-    st.markdown(f"""
-    <div class="hero-banner">
-        <div class="hero-badge">{badge}</div>
-        <h1 class="hero-title">{title}</h1>
-        <p class="hero-subtitle">{subtitle}</p>
-    </div>
-    """, unsafe_allow_html=True)
+    img_uri = get_header_image_data_uri()
+    if img_uri:
+        bg_style = (
+            f"background-image: linear-gradient(120deg, rgba(11, 56, 43, 0.82) 0%, "
+            f"rgba(18, 84, 64, 0.68) 55%, rgba(15, 23, 42, 0.62) 100%), url('{img_uri}');"
+        )
+    else:
+        bg_style = "background: linear-gradient(135deg, #0f4c3a 0%, #1b6b52 55%, #238567 100%);"
+
+    html_banner = (
+        f'<div class="hero-banner" style="{bg_style}">'
+        f'<div class="hero-badge">{badge}</div>'
+        f'<h1 class="hero-title">{title}</h1>'
+        f'<p class="hero-subtitle">{subtitle}</p>'
+        f'</div>'
+    )
+    st.markdown(html_banner, unsafe_allow_html=True)
 
 
 def render_stat_cards(items: list):
-    cards_html = '<div class="stat-grid">'
+    """Merender kartu statistik dalam satu baris HTML rapat agar tidak dianggap code block oleh Markdown."""
+    cards = []
     for label, value, desc in items:
-        cards_html += f"""
-        <div class="stat-card">
-            <div class="stat-label">{label}</div>
-            <div class="stat-value">{value}</div>
-            <div class="stat-desc">{desc}</div>
-        </div>
-        """
-    cards_html += "</div>"
-    st.markdown(cards_html, unsafe_allow_html=True)
+        cards.append(
+            f'<div class="stat-card">'
+            f'<div class="stat-label">{label}</div>'
+            f'<div class="stat-value">{value}</div>'
+            f'<div class="stat-desc">{desc}</div>'
+            f'</div>'
+        )
+    html_grid = '<div class="stat-grid">' + "".join(cards) + '</div>'
+    st.markdown(html_grid, unsafe_allow_html=True)
 
 
 # ==========================================
 # KONFIGURASI DATABASE SQLITE
 # ==========================================
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_EXCEL = os.path.join(BASE_DIR, "data_warga_mesjidyaman.xlsx")
-
-
 def resolve_db_path() -> str:
     local_db = os.path.join(BASE_DIR, "gampong_mesjid_yaman.db")
     try:
@@ -477,7 +498,7 @@ ensure_seeded()
 
 
 # ==========================================
-# FUNGSI EXPORT EXCEL TERFORMAT (.XLSX) - BEBAS TYPEERROR
+# FUNGSI EXPORT EXCEL TERFORMAT (.XLSX)
 # ==========================================
 def generate_excel_bytes(sheets_dict: dict, title_banner: str) -> bytes:
     output = io.BytesIO()
@@ -588,7 +609,7 @@ def render_admin_login_form():
             password = st.text_input("Password", type="password")
             c_btn1, c_btn2 = st.columns(2)
             submitted = c_btn1.form_submit_button("Masuk ke Sistem", use_container_width=True, type="primary")
-            cancel = c_btn2.form_submit_button("Kembali ke Peta Warga", use_container_width=True)
+            cancel = c_btn2.form_submit_button("Kembali ke Halaman Utama", use_container_width=True)
 
             if cancel:
                 st.session_state.show_admin_login = False
@@ -613,7 +634,7 @@ def render_admin_login_form():
             "**Kredensial Default Perangkat Gampong:**\n"
             "- **Super Admin (Keuchik):** `superadmin` / `super123`\n"
             "- **Admin (Operator):** `admin` / `admin123`\n\n"
-            "*Masyarakat umum (User) dapat langsung membuka peta rumah warga & aset desa tanpa perlu akun ataupun login.*"
+            "*Masyarakat umum (User) dapat langsung mengakses data penduduk & aset desa tanpa perlu akun ataupun login.*"
         )
 
 
@@ -661,25 +682,23 @@ def build_map(role: str, selected_no_kk: str = None, show_kk=True, show_aset=Tru
             label_prefix = "⭐ RUMAH ANDA: " if is_own_house else "🏠 Rumah KK: "
 
             if role == "user":
-                popup_html = f"""
-                <div style="width:230px;font-family:sans-serif;">
-                    <b>{label_prefix}{r['nama']}</b><br>
-                    Alamat: {r['alamat']}<br>
-                    Jumlah Anggota: {r['jml_jiwa']} Jiwa<br>
-                    Koordinat: {r['latitude']:.6f}, {r['longitude']:.6f}
-                </div>
-                """
+                popup_html = (
+                    f'<div style="width:230px;font-family:sans-serif;">'
+                    f'<b>{label_prefix}{r["nama"]}</b><br>'
+                    f'Alamat: {r["alamat"]}<br>'
+                    f'Jumlah Anggota: {r["jml_jiwa"]} Jiwa<br>'
+                    f'Koordinat: {r["latitude"]:.6f}, {r["longitude"]:.6f}</div>'
+                )
             else:
-                popup_html = f"""
-                <div style="width:250px;font-family:sans-serif;">
-                    <b>{label_prefix}{r['nama']}</b><br>
-                    No. KK: {r['no_kk']}<br>
-                    NIK KK: {r['nik']}<br>
-                    Alamat: {r['alamat']}<br>
-                    Jumlah Jiwa Hidup: {r['jml_jiwa']} Jiwa<br>
-                    Koordinat: {r['latitude']:.6f}, {r['longitude']:.6f}
-                </div>
-                """
+                popup_html = (
+                    f'<div style="width:250px;font-family:sans-serif;">'
+                    f'<b>{label_prefix}{r["nama"]}</b><br>'
+                    f'No. KK: {r["no_kk"]}<br>'
+                    f'NIK KK: {r["nik"]}<br>'
+                    f'Alamat: {r["alamat"]}<br>'
+                    f'Jumlah Jiwa Hidup: {r["jml_jiwa"]} Jiwa<br>'
+                    f'Koordinat: {r["latitude"]:.6f}, {r["longitude"]:.6f}</div>'
+                )
 
             folium.Marker(
                 location=[r["latitude"], r["longitude"]],
@@ -693,14 +712,13 @@ def build_map(role: str, selected_no_kk: str = None, show_kk=True, show_aset=Tru
         fg_aset = folium.FeatureGroup(name="🏛️ Aset & Fasilitas Desa", show=True)
         aset_rows = conn.execute("SELECT * FROM aset_desa").fetchall()
         for a in aset_rows:
-            popup_html = f"""
-            <div style="width:235px;font-family:sans-serif;">
-                <b>🏛️ {a['nama_aset']}</b><br>
-                Kategori: <i>{a['kategori']}</i><br>
-                Keterangan: {a['deskripsi'] or '-'}<br>
-                Koordinat: {a['latitude']:.6f}, {a['longitude']:.6f}
-            </div>
-            """
+            popup_html = (
+                f'<div style="width:235px;font-family:sans-serif;">'
+                f'<b>🏛️ {a["nama_aset"]}</b><br>'
+                f'Kategori: <i>{a["kategori"]}</i><br>'
+                f'Keterangan: {a["deskripsi"] or "-"}<br>'
+                f'Koordinat: {a["latitude"]:.6f}, {a["longitude"]:.6f}</div>'
+            )
             folium.Marker(
                 location=[a["latitude"], a["longitude"]],
                 popup=folium.Popup(popup_html, max_width=260),
@@ -719,18 +737,17 @@ def build_map(role: str, selected_no_kk: str = None, show_kk=True, show_aset=Tru
             thn_lhr = mk["tahun_lahir"] or get_tahun(mk["tanggal_lahir"])
             tgl_mng = format_tgl_indo(mk["tanggal_meninggal"])
             thn_mng = mk["tahun_meninggal"] or get_tahun(mk["tanggal_meninggal"])
-            popup_html = f"""
-            <div style="width:265px;font-family:sans-serif;">
-                <b>🪦 Alm/Almh. {mk['nama']}</b><br>
-                NIK: {mk['nik']}<br>
-                Lahir: {tgl_lhr} (Tahun {thn_lhr})<br>
-                Meninggal: {tgl_mng} (Tahun {thn_mng})<br>
-                Keluarga: {mk['keluarga_almarhum'] or '-'}<br>
-                Lokasi TPU: {mk['nama_tpu']}<br>
-                Blok/Patokan: {mk['blok_makam'] or '-'} ({mk['keterangan_makam'] or '-'})<br>
-                Koordinat: {mk['latitude']:.6f}, {mk['longitude']:.6f}
-            </div>
-            """
+            popup_html = (
+                f'<div style="width:265px;font-family:sans-serif;">'
+                f'<b>🪦 Alm/Almh. {mk["nama"]}</b><br>'
+                f'NIK: {mk["nik"]}<br>'
+                f'Lahir: {tgl_lhr} (Tahun {thn_lhr})<br>'
+                f'Meninggal: {tgl_mng} (Tahun {thn_mng})<br>'
+                f'Keluarga: {mk["keluarga_almarhum"] or "-"}<br>'
+                f'Lokasi TPU: {mk["nama_tpu"]}<br>'
+                f'Blok/Patokan: {mk["blok_makam"] or "-"} ({mk["keterangan_makam"] or "-"})<br>'
+                f'Koordinat: {mk["latitude"]:.6f}, {mk["longitude"]:.6f}</div>'
+            )
             folium.Marker(
                 location=[mk["latitude"], mk["longitude"]],
                 popup=folium.Popup(popup_html, max_width=285),
@@ -749,6 +766,7 @@ def build_map(role: str, selected_no_kk: str = None, show_kk=True, show_aset=Tru
 # ==========================================
 def page_publik_warga():
     conn = get_conn()
+    total_penduduk = conn.execute("SELECT COUNT(*) FROM penduduk WHERE status_hidup='Hidup'").fetchone()[0]
     total_kk = conn.execute("SELECT COUNT(*) FROM penduduk WHERE status_keluarga='Kepala Keluarga' AND status_hidup='Hidup'").fetchone()[0]
     kk_terpetakan = conn.execute("SELECT COUNT(*) FROM penduduk WHERE status_keluarga='Kepala Keluarga' AND status_hidup='Hidup' AND latitude IS NOT NULL").fetchone()[0]
     total_aset = conn.execute("SELECT COUNT(*) FROM aset_desa").fetchone()[0]
@@ -762,13 +780,14 @@ def page_publik_warga():
     conn.close()
 
     render_hero(
-        "🌐 LAYANAN INFORMASI GEOGRAFIS PUBLIK (TANPA LOGIN)",
-        "🕌 Peta Rumah Warga & Aset Gampong Mesjid Yaman",
+        "🌐 LAYANAN INFORMASI PUBLIK (TANPA LOGIN)",
+        "🕌 Data Penduduk & Aset Gampong Mesjid Yaman",
         "Kecamatan Mutiara, Kabupaten Pidie, Provinsi Aceh — Akses terbuka untuk masyarakat gampong.",
     )
 
     render_stat_cards([
-        ("Total Kepala Keluarga", f"{total_kk} KK", "Data penduduk aktif terdaftar"),
+        ("Total Penduduk", f"{total_penduduk} Jiwa", "Warga gampong aktif"),
+        ("Total Kepala Keluarga", f"{total_kk} KK", "Data KK terdaftar"),
         ("Rumah Terpetakan GPS", f"{kk_terpetakan} Titik", "Lokasi rumah kepala keluarga"),
         ("Fasilitas & Aset Desa", f"{total_aset} Lokasi", "Kantor Keuchik, Meunasah, PKK, dll."),
     ])
@@ -789,13 +808,14 @@ def page_publik_warga():
     show_kk = col_chk1.checkbox("🏠 Rumah Warga", value=True)
     show_aset = col_chk2.checkbox("🏛️ Aset Desa", value=True)
 
-    st.markdown("""
-    <div class="legend-bar">
-        <span class="legend-item">⭐ <b>Oranye:</b> Rumah Anda (Terpilih)</span>
-        <span class="legend-item">🏠 <b>Biru:</b> Rumah Kepala Keluarga</span>
-        <span class="legend-item">🏛️ <b>Hijau:</b> Aset & Fasilitas Desa</span>
-    </div>
-    """, unsafe_allow_html=True)
+    legend_html = (
+        '<div class="legend-bar">'
+        '<span class="legend-item">⭐ <b>Oranye:</b> Rumah Anda (Terpilih)</span>'
+        '<span class="legend-item">🏠 <b>Biru:</b> Rumah Kepala Keluarga</span>'
+        '<span class="legend-item">🏛️ <b>Hijau:</b> Aset & Fasilitas Desa</span>'
+        '</div>'
+    )
+    st.markdown(legend_html, unsafe_allow_html=True)
 
     if selected_kk and selected_kk["latitude"] is None:
         st.warning(f"Titik koordinat GPS rumah **{selected_kk['nama']}** belum diinput oleh Admin Gampong.")
@@ -825,6 +845,24 @@ def page_publik_warga():
             params=(selected_no_kk,),
         )
         st.dataframe(my_fam, use_container_width=True, hide_index=True)
+
+    st.markdown("### 👨‍👩‍👧‍👦 Rekapitulasi Data Kepala Keluarga Gampong")
+    cari_publik = st.text_input("Cari Nama Kepala Keluarga / Alamat:")
+    q_pub = """
+        SELECT p.nama AS 'Nama Kepala Keluarga',
+               p.alamat AS 'Alamat / Dusun',
+               (SELECT COUNT(*) FROM penduduk p2 WHERE p2.no_kk = p.no_kk AND p2.status_hidup = 'Hidup') AS 'Jumlah Anggota (Jiwa)',
+               CASE WHEN p.latitude IS NOT NULL THEN 'Sudah Terpetakan' ELSE 'Belum Dipetakan' END AS 'Status Peta'
+        FROM penduduk p
+        WHERE p.status_keluarga = 'Kepala Keluarga' AND p.status_hidup = 'Hidup'
+    """
+    p_params = []
+    if cari_publik:
+        q_pub += " AND (p.nama LIKE ? OR p.alamat LIKE ?)"
+        p_params.extend([f"%{cari_publik}%", f"%{cari_publik}%"])
+    q_pub += " ORDER BY p.nama"
+    df_kk_pub = pd.read_sql_query(q_pub, conn, params=p_params)
+    st.dataframe(df_kk_pub, use_container_width=True, hide_index=True)
 
     st.markdown("### 🏛️ Daftar Lokasi Aset & Fasilitas Gampong")
     df_aset = pd.read_sql_query(
@@ -859,7 +897,7 @@ def page_peta_admin(user):
     role_title = "Super Admin (Keuchik)" if role == "super_admin" else "Admin Gampong"
     render_hero(
         f"🛡️ PANEL KENDALI {role_title.upper()}",
-        "🗺️ Peta Geografis Terintegrasi Gampong Mesjid Yaman",
+        "🕌 Data Penduduk & Aset Gampong Mesjid Yaman",
         "Pantau sebaran rumah kepala keluarga, aset gampong, serta lokasi pemakaman warga dalam satu peta interaktif.",
     )
 
@@ -890,7 +928,6 @@ def page_peta_admin(user):
 # HALAMAN MANAJEMEN DATA PENDUDUK (TAMBAH, EDIT, HAPUS, KOORDINAT, EXCEL)
 # ==========================================
 def page_data_penduduk(user):
-    role = user["role"]
     render_hero(
         "👨‍👩‍👧‍👦 ADMINISTRASI KEPENDUDUKAN",
         "Manajemen Data Penduduk & Titik Rumah KK",
@@ -907,7 +944,6 @@ def page_data_penduduk(user):
 
     conn = get_conn()
 
-    # TAB 1: DAFTAR PENDUDUK
     with tab1:
         col_s1, col_s2, col_s3 = st.columns([2, 1, 1])
         search = col_s1.text_input("🔍 Cari Nama / NIK / Nomor KK:")
@@ -933,7 +969,6 @@ def page_data_penduduk(user):
         st.caption(f"Menampilkan **{len(df_p)}** data penduduk.")
         st.dataframe(df_p, use_container_width=True, hide_index=True)
 
-    # TAB 2: TAMBAH PENDUDUK BARU
     with tab2:
         st.markdown("#### ➕ Tambah Anggota / Kepala Keluarga Baru")
         with st.form("form_tambah_penduduk"):
@@ -979,7 +1014,6 @@ def page_data_penduduk(user):
                     except sqlite3.IntegrityError:
                         st.error("NIK sudah terdaftar di dalam database.")
 
-    # TAB 3: EDIT & HAPUS PENDUDUK (UNTUK SUPER ADMIN & ADMIN)
     with tab3:
         st.markdown("#### ✏️ Edit & 🗑️ Hapus Data Penduduk")
         all_penduduk = conn.execute("""
@@ -1074,7 +1108,6 @@ def page_data_penduduk(user):
                     st.success(f"Data penduduk **{target_p['nama']}** berhasil dihapus permanen.")
                     st.rerun()
 
-    # TAB 4: SET KOORDINAT RUMAH KK
     with tab4:
         st.markdown("#### 📍 Pemetaan Koordinat Rumah Kepala Keluarga")
         kk_list = conn.execute("""
@@ -1111,7 +1144,6 @@ def page_data_penduduk(user):
                         st.success(f"Koordinat rumah untuk KK **{selected_kk['nama']}** berhasil diperbarui!")
                         st.rerun()
 
-    # TAB 5: IMPORT & CETAK EXCEL
     with tab5:
         st.markdown("#### 🖨️ Cetak / Export Data Penduduk ke Format Excel (.xlsx)")
         df_export = pd.read_sql_query("""
@@ -1622,10 +1654,10 @@ auth_user = st.session_state.auth_user
 
 if auth_user is None:
     with st.sidebar:
-        st.markdown("### 🕌 SIG Gampong Mesjid Yaman")
-        st.info("👤 **Mode Publik (Warga)**\n\nAkses langsung peta rumah & aset desa tanpa perlu login.")
+        st.markdown("### 🕌 Data Penduduk & Aset Gampong Mesjid Yaman")
+        st.info("👤 **Mode Publik (Warga)**\n\nAkses langsung data penduduk, peta rumah, dan aset desa tanpa perlu login.")
         if st.session_state.show_admin_login:
-            if st.button("🗺️ Kembali ke Peta Publik", use_container_width=True):
+            if st.button("🏠 Kembali ke Halaman Utama", use_container_width=True):
                 st.session_state.show_admin_login = False
                 st.rerun()
         else:
@@ -1642,7 +1674,7 @@ else:
     role = auth_user["role"]
 
     with st.sidebar:
-        st.markdown("### 🕌 SIG Gampong Mesjid Yaman")
+        st.markdown("### 🕌 Data Penduduk & Aset Gampong Mesjid Yaman")
         role_badge = {"super_admin": "👑 Super Admin", "admin": "🛡️ Admin Gampong"}
         st.success(f"**{auth_user['nama_lengkap']}**\n\n{role_badge.get(role, role)}")
 
