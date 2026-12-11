@@ -1,0 +1,1267 @@
+import os
+import io
+import sqlite3
+import hashlib
+from datetime import date, datetime
+import pandas as pd
+import streamlit as st
+import folium
+from streamlit_folium import st_folium
+from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+from openpyxl.utils import get_column_letter
+
+# ==========================================
+# KONFIGURASI HALAMAN & DATABASE
+# ==========================================
+st.set_page_config(
+    page_title="SIG Kependudukan & Aset Gampong Mesjid Yaman",
+    page_icon="🕌",
+    layout="wide",
+)
+
+DB_PATH = "gampong_mesjid_yaman.db"
+DEFAULT_EXCEL = "data_warga_mesjidyaman.xlsx"
+DEFAULT_LAT = 5.281141
+DEFAULT_LON = 95.978497
+
+
+def get_conn():
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def hash_pw(password: str) -> str:
+    return hashlib.sha256(password.encode("utf-8")).hexdigest()
+
+
+def parse_nik_dob(nik: str):
+    """Mengekstrak tanggal lahir otomatis dari digit ke-7 sampai ke-12 NIK (DDMMYY)."""
+    digits = "".join(ch for ch in str(nik) if ch.isdigit())
+    if len(digits) >= 12:
+        try:
+            dd = int(digits[6:8])
+            mm = int(digits[8:10])
+            yy = int(digits[10:12])
+            if dd > 40:  # Perempuan (+40 pada tanggal di NIK)
+                dd -= 40
+            current_yy = datetime.now().year % 100
+            year = 2000 + yy if yy <= current_yy else 1900 + yy
+            if 1 <= dd <= 31 and 1 <= mm <= 12:
+                return date(year, mm, dd)
+        except Exception:
+            pass
+    return None
+
+
+def format_tgl_indo(tgl_str: str) -> str:
+    """Memformat YYYY-MM-DD menjadi DD-MM-YYYY."""
+    if not tgl_str:
+        return "-"
+    try:
+        dt = datetime.strptime(str(tgl_str)[:10], "%Y-%m-%d")
+        return dt.strftime("%d-%m-%Y")
+    except Exception:
+        return str(tgl_str)
+
+
+def get_tahun(tgl_str: str) -> str:
+    """Mengambil tahun (YYYY) dari string tanggal."""
+    if not tgl_str:
+        return "-"
+    s = str(tgl_str).strip()
+    if len(s) >= 4 and s[:4].isdigit():
+        return s[:4]
+    try:
+        dt = datetime.strptime(s[:10], "%d-%m-%Y")
+        return str(dt.year)
+    except Exception:
+        return "-"
+
+
+def ensure_column(cur, table_name: str, col_name: str, col_def: str):
+    cur.execute(f"PRAGMA table_info({table_name})")
+    existing_cols = [row[1] for row in cur.fetchall()]
+    if col_name not in existing_cols:
+        cur.execute(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def}")
+
+
+def init_db():
+    conn = get_conn()
+    cur = conn.cursor()
+
+    # Tabel Pengguna (Super Admin, Admin, User/Warga)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL,
+            nama_lengkap TEXT NOT NULL,
+            role TEXT NOT NULL CHECK(role IN ('super_admin', 'admin', 'user')),
+            nik TEXT,
+            no_kk TEXT,
+            is_active INTEGER DEFAULT 1
+        )
+    """)
+
+    # Tabel Penduduk
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS penduduk (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            nik TEXT UNIQUE NOT NULL,
+            no_kk TEXT NOT NULL,
+            nama TEXT NOT NULL,
+            tanggal_lahir TEXT,
+            status_keluarga TEXT NOT NULL,
+            alamat TEXT DEFAULT 'MESJID YAMAN',
+            kecamatan TEXT DEFAULT 'Mutiara',
+            kabupaten TEXT DEFAULT 'Pidie',
+            provinsi TEXT DEFAULT 'Aceh',
+            status_hidup TEXT DEFAULT 'Hidup' CHECK(status_hidup IN ('Hidup', 'Meninggal')),
+            latitude REAL,
+            longitude REAL
+        )
+    """)
+
+    # Tabel Data Kematian + Lokasi Kuburan
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS kematian (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            penduduk_id INTEGER,
+            nik TEXT NOT NULL,
+            nama TEXT NOT NULL,
+            tanggal_lahir TEXT,
+            tahun_lahir TEXT,
+            no_kk TEXT,
+            keluarga_almarhum TEXT,
+            tanggal_meninggal TEXT NOT NULL,
+            tahun_meninggal TEXT,
+            penyebab TEXT,
+            nama_tpu TEXT DEFAULT 'TPU Gampong Mesjid Yaman',
+            blok_makam TEXT,
+            keterangan_makam TEXT,
+            latitude REAL,
+            longitude REAL,
+            created_by TEXT,
+            FOREIGN KEY (penduduk_id) REFERENCES penduduk(id)
+        )
+    """)
+
+    # Migrasi kolom aman jika database lama sudah ada
+    ensure_column(cur, "penduduk", "tanggal_lahir", "TEXT")
+    ensure_column(cur, "kematian", "tanggal_lahir", "TEXT")
+    ensure_column(cur, "kematian", "tahun_lahir", "TEXT")
+    ensure_column(cur, "kematian", "keluarga_almarhum", "TEXT")
+    ensure_column(cur, "kematian", "tahun_meninggal", "TEXT")
+
+    # Tabel Aset & Fasilitas Desa
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS aset_desa (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            nama_aset TEXT NOT NULL,
+            kategori TEXT NOT NULL,
+            deskripsi TEXT,
+            latitude REAL NOT NULL,
+            longitude REAL NOT NULL
+        )
+    """)
+
+    # Seed akun bawaan jika belum ada
+    cur.execute("SELECT COUNT(*) FROM users")
+    if cur.fetchone()[0] == 0:
+        default_users = [
+            ("superadmin", hash_pw("super123"), "Keuchik / Super Admin", "super_admin", None, None),
+            ("admin", hash_pw("admin123"), "Operator Gampong", "admin", None, None),
+            ("warga", hash_pw("warga123"), "HABIBI (Contoh Warga)", "user", "3216062507880003", "1107130702230001"),
+        ]
+        cur.executemany(
+            "INSERT INTO users (username, password_hash, nama_lengkap, role, nik, no_kk) VALUES (?, ?, ?, ?, ?, ?)",
+            default_users,
+        )
+
+    # Seed aset desa default sekitar koordinat Mesjid Yaman jika kosong
+    cur.execute("SELECT COUNT(*) FROM aset_desa")
+    if cur.fetchone()[0] == 0:
+        default_aset = [
+            ("Kantor Keuchik Gampong Mesjid Yaman", "Kantor Desa", "Pusat administrasi pemerintahan Gampong Mesjid Yaman", 5.281350, 95.978720),
+            ("Meunasah Gampong Mesjid Yaman", "Meunasah / Ibadah", "Sarana ibadah dan musyawarah masyarakat gampong", 5.281520, 95.978310),
+            ("Kantor PKK & Posyandu", "Kantor PKK", "Sekretariat PKK dan pelayanan kesehatan ibu & anak", 5.281010, 95.978850),
+            ("Balai Pengajian & Taman Pendidikan Al-Qur'an", "Pendidikan / Sosial", "Fasilitas pendidikan keagamaan gampong", 5.280890, 95.978210),
+        ]
+        cur.executemany(
+            "INSERT INTO aset_desa (nama_aset, kategori, deskripsi, latitude, longitude) VALUES (?, ?, ?, ?, ?)",
+            default_aset,
+        )
+
+    conn.commit()
+    conn.close()
+
+
+def import_excel_to_db(file_source):
+    """Membaca file Excel format Gampong Mesjid Yaman dan menyinkronkan ke SQLite."""
+    df_raw = pd.read_excel(file_source, sheet_name=0, header=5)
+    if len(df_raw) > 0 and str(df_raw.iloc[0]["NAMA"]).strip() == "2":
+        df_clean = df_raw.iloc[1:].copy()
+    else:
+        df_clean = df_raw.copy()
+
+    df_clean = df_clean[df_clean["NAMA"].notna() & df_clean["NIK"].notna()].copy()
+
+    for col in ["NOMOR KK", "ALAMAT", "KECAMATAN", "KABUPATEN", "PROVINSI"]:
+        if col in df_clean.columns:
+            df_clean[col] = df_clean[col].ffill()
+
+    status_map = {
+        "CUCU": "Cucu",
+        "Famili Lain": "Famili lain",
+        "Family Lain": "Famili lain",
+        "nan": "Anggota Keluarga",
+    }
+    df_clean["STATUS"] = df_clean["STATUS"].astype(str).str.strip().replace(status_map)
+    df_clean["NIK"] = df_clean["NIK"].astype(str).str.replace(".0", "", regex=False).str.strip()
+    df_clean["NOMOR KK"] = df_clean["NOMOR KK"].astype(str).str.replace(".0", "", regex=False).str.strip()
+
+    conn = get_conn()
+    cur = conn.cursor()
+    inserted, updated = 0, 0
+
+    for _, row in df_clean.iterrows():
+        nik = row["NIK"]
+        no_kk = row["NOMOR KK"]
+        nama = str(row["NAMA"]).strip()
+        status = row["STATUS"]
+        dob_obj = parse_nik_dob(nik)
+        tgl_lahir = dob_obj.strftime("%Y-%m-%d") if dob_obj else None
+        alamat = str(row["ALAMAT"]).strip() if pd.notna(row["ALAMAT"]) else "MESJID YAMAN"
+        kec = str(row["KECAMATAN"]).strip() if pd.notna(row["KECAMATAN"]) else "Mutiara"
+        kab = str(row["KABUPATEN"]).strip() if pd.notna(row["KABUPATEN"]) else "Pidie"
+        prov = str(row["PROVINSI"]).strip() if pd.notna(row["PROVINSI"]) else "Aceh"
+        lat = float(row["latitude"]) if "latitude" in row and pd.notna(row["latitude"]) else None
+        lon = float(row["longitude"]) if "longitude" in row and pd.notna(row["longitude"]) else None
+
+        cur.execute("SELECT id, latitude, longitude FROM penduduk WHERE nik = ?", (nik,))
+        existing = cur.fetchone()
+        if existing:
+            new_lat = lat if lat is not None else existing["latitude"]
+            new_lon = lon if lon is not None else existing["longitude"]
+            cur.execute("""
+                UPDATE penduduk
+                SET no_kk=?, nama=?, tanggal_lahir=?, status_keluarga=?, alamat=?, kecamatan=?, kabupaten=?, provinsi=?, latitude=?, longitude=?
+                WHERE nik=?
+            """, (no_kk, nama, tgl_lahir, status, alamat, kec, kab, prov, new_lat, new_lon, nik))
+            updated += 1
+        else:
+            cur.execute("""
+                INSERT INTO penduduk (nik, no_kk, nama, tanggal_lahir, status_keluarga, alamat, kecamatan, kabupaten, provinsi, status_hidup, latitude, longitude)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Hidup', ?, ?)
+            """, (nik, no_kk, nama, tgl_lahir, status, alamat, kec, kab, prov, lat, lon))
+            inserted += 1
+
+        if status == "Kepala Keluarga":
+            cur.execute("SELECT id FROM users WHERE username = ?", (nik,))
+            if not cur.fetchone():
+                cur.execute("""
+                    INSERT INTO users (username, password_hash, nama_lengkap, role, nik, no_kk)
+                    VALUES (?, ?, ?, 'user', ?, ?)
+                """, (nik, hash_pw("123456"), nama, nik, no_kk))
+
+    conn.commit()
+    conn.close()
+    return inserted, updated
+
+
+# ==========================================
+# FUNGSI EXPORT EXCEL TERFORMAT (.XLSX)
+# ==========================================
+def generate_excel_bytes(sheets_dict: dict, title_banner: str) -> bytes:
+    """Membuat file Excel (.xlsx) rapi dengan kop judul, header tebal, border, dan auto-width."""
+    output = io.BytesIO()
+    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        for sheet_name, df in sheets_dict.items():
+            safe_sheet = sheet_name[:31]
+            df.to_excel(writer, sheet_name=safe_sheet, index=False, startrow=3)
+            ws = writer.sheets[safe_sheet]
+
+            num_cols = max(len(df.columns), 1)
+            end_col_letter = get_column_letter(num_cols)
+
+            # Kop Judul Dokumen
+            ws.merge_cells(f"A1:{end_col_letter}1")
+            ws["A1"] = f"{title_banner} — {sheet_name.upper()}"
+            ws["A1"].font = Font(name="Calibri", size=13, bold=True, color="1B365D")
+            ws["A1"].alignment = Alignment(horizontal="left", vertical="center")
+
+            ws.merge_cells(f"A2:{end_col_letter}2")
+            ws["A2"] = f"Gampong Mesjid Yaman, Kec. Mutiara, Kab. Pidie | Dicetak pada: {datetime.now().strftime('%d-%m-%Y %H:%M WIB')}"
+            ws["A2"].font = Font(name="Calibri", size=10, italic=True, color="4A5568")
+
+            # Styling Header Tabel (Baris 4)
+            header_fill = PatternFill(start_color="1B365D", end_color="1B365D", fill_type="solid")
+            header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+            zebra_fill = PatternFill(start_color="F7FAFC", end_color="F7FAFC", fill_type="solid")
+            thin_side = Side(style="thin", color="CBD5E0")
+            cell_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+
+            ws.row_dimensions[1].height = 24
+            ws.row_dimensions[4].height = 22
+
+            for col_idx in range(1, num_cols + 1):
+                cell = ws.cell(row=4, column=col_idx)
+                cell.fill = header_fill
+                cell.font = header_font
+                cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+                cell.border = cell_border
+
+            # Styling Isi Data & Auto Column Width
+            for row_idx in range(5, 5 + len(df)):
+                ws.row_dimensions[row_idx].height = 20
+                for col_idx in range(1, num_cols + 1):
+                    c = ws.cell(row=row_idx, column=col_idx)
+                    c.font = Font(name="Calibri", size=10)
+                    c.border = cell_border
+                    c.alignment = Alignment(vertical="center", wrap_text=True)
+                    if (row_idx - 5) % 2 == 1:
+                        c.fill = zebra_fill
+
+            for col_idx, col_name in enumerate(df.columns, start=1):
+                col_letter = get_column_letter(col_idx)
+                max_len = len(str(col_name))
+                for val in df[col_name].astype(str):
+                    if len(val) > max_len:
+                        max_len = min(len(val), 48)
+                ws.column_dimensions[col_letter].width = max_len + 5
+
+            ws.freeze_panes = "A5"
+
+    return output.getvalue()
+
+
+def get_family_summary(conn, no_kk: str, exclude_nik: str = None) -> str:
+    """Menyusun daftar anggota keluarga dalam 1 KK sebagai keterangan keluarga almarhum."""
+    if not no_kk:
+        return "-"
+    rows = conn.execute("""
+        SELECT nama, status_keluarga, nik
+        FROM penduduk
+        WHERE no_kk = ?
+        ORDER BY CASE status_keluarga
+            WHEN 'Kepala Keluarga' THEN 1
+            WHEN 'Istri' THEN 2
+            WHEN 'Anak' THEN 3
+            WHEN 'Cucu' THEN 4
+            ELSE 5 END, nama
+    """, (no_kk,)).fetchall()
+    anggota = []
+    for r in rows:
+        if exclude_nik and r["nik"] == exclude_nik:
+            continue
+        anggota.append(f"{r['nama']} ({r['status_keluarga']})")
+    return "; ".join(anggota) if anggota else "-"
+
+
+# ==========================================
+# INISIALISASI AWAL & AUTO-LOAD EXCEL
+# ==========================================
+init_db()
+conn_init = get_conn()
+if conn_init.execute("SELECT COUNT(*) FROM penduduk").fetchone()[0] == 0 and os.path.exists(DEFAULT_EXCEL):
+    import_excel_to_db(DEFAULT_EXCEL)
+conn_init.close()
+
+
+# ==========================================
+# SISTEM AUTENTIKASI
+# ==========================================
+if "user" not in st.session_state:
+    st.session_state.user = None
+
+
+def login_page():
+    st.markdown("## 🕌 Sistem Informasi Geografis (SIG) Kependudukan & Aset Gampong")
+    st.caption("Gampong Mesjid Yaman, Kec. Mutiara, Kab. Pidie, Aceh")
+
+    col1, col2 = st.columns([1.1, 1])
+    with col1:
+        with st.form("login_form"):
+            st.subheader("Masuk ke Sistem")
+            username = st.text_input("Username / NIK Kepala Keluarga")
+            password = st.text_input("Password", type="password")
+            submitted = st.form_submit_button("Login", use_container_width=True, type="primary")
+
+            if submitted:
+                conn = get_conn()
+                user = conn.execute(
+                    "SELECT * FROM users WHERE username = ? AND password_hash = ? AND is_active = 1",
+                    (username.strip(), hash_pw(password)),
+                ).fetchone()
+                conn.close()
+                if user:
+                    st.session_state.user = dict(user)
+                    st.rerun()
+                else:
+                    st.error("Username/NIK atau password salah, atau akun dinonaktifkan.")
+
+    with col2:
+        st.info(
+            "**Panduan Akun Bawaan:**\n"
+            "- **Super Admin:** `superadmin` / `super123` (Akses penuh + Cetak Excel)\n"
+            "- **Admin:** `admin` / `admin123` (Kelola Data, Peta + Cetak Excel)\n"
+            "- **User (Contoh Warga - Habibi):** `warga` / `warga123`\n"
+            "- **Semua Kepala Keluarga (205 KK):** Login menggunakan **NIK** dan password default `123456`."
+        )
+
+
+# ==========================================
+# FUNGSI PEMBUATAN PETA INTERAKTIF
+# ==========================================
+def build_map(role: str, user_no_kk: str = None, show_kk=True, show_aset=True, show_makam=True):
+    conn = get_conn()
+    m = folium.Map(location=[DEFAULT_LAT, DEFAULT_LON], zoom_start=16, tiles="OpenStreetMap")
+
+    folium.TileLayer(
+        tiles="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        attr="Esri World Imagery",
+        name="Citra Satelit",
+        overlay=False,
+        control=True,
+    ).add_to(m)
+
+    # 1. Layer Rumah Kepala Keluarga
+    if show_kk:
+        fg_kk = folium.FeatureGroup(name="🏠 Rumah Kepala Keluarga", show=True)
+        kk_rows = conn.execute("""
+            SELECT p.*,
+                   (SELECT COUNT(*) FROM penduduk p2 WHERE p2.no_kk = p.no_kk AND p2.status_hidup = 'Hidup') as jml_jiwa
+            FROM penduduk p
+            WHERE p.status_keluarga = 'Kepala Keluarga'
+              AND p.status_hidup = 'Hidup'
+              AND p.latitude IS NOT NULL
+              AND p.longitude IS NOT NULL
+        """).fetchall()
+
+        for r in kk_rows:
+            is_own_house = (role == "user" and user_no_kk and r["no_kk"] == user_no_kk)
+            color = "orange" if is_own_house else "blue"
+            icon_name = "star" if is_own_house else "home"
+            label_prefix = "⭐ RUMAH ANDA: " if is_own_house else "🏠 Rumah KK: "
+
+            if role == "user" and not is_own_house:
+                popup_html = f"""
+                <div style="width:220px">
+                    <b>{label_prefix}{r['nama']}</b><br>
+                    Alamat: {r['alamat']}<br>
+                    Jumlah Anggota: {r['jml_jiwa']} Jiwa<br>
+                    Koordinat: {r['latitude']:.6f}, {r['longitude']:.6f}
+                </div>
+                """
+            else:
+                popup_html = f"""
+                <div style="width:240px">
+                    <b>{label_prefix}{r['nama']}</b><br>
+                    No. KK: {r['no_kk']}<br>
+                    NIK KK: {r['nik']}<br>
+                    Alamat: {r['alamat']}<br>
+                    Jumlah Jiwa Hidup: {r['jml_jiwa']} Jiwa<br>
+                    Koordinat: {r['latitude']:.6f}, {r['longitude']:.6f}
+                </div>
+                """
+
+            folium.Marker(
+                location=[r["latitude"], r["longitude"]],
+                popup=folium.Popup(popup_html, max_width=260),
+                tooltip=f"{label_prefix}{r['nama']}",
+                icon=folium.Icon(color=color, icon=icon_name, prefix="fa"),
+            ).add_to(fg_kk)
+        fg_kk.add_to(m)
+
+    # 2. Layer Aset Desa
+    if show_aset:
+        fg_aset = folium.FeatureGroup(name="🏛️ Aset & Fasilitas Desa", show=True)
+        aset_rows = conn.execute("SELECT * FROM aset_desa").fetchall()
+        for a in aset_rows:
+            popup_html = f"""
+            <div style="width:230px">
+                <b>🏛️ {a['nama_aset']}</b><br>
+                Kategori: <i>{a['kategori']}</i><br>
+                Keterangan: {a['deskripsi'] or '-'}<br>
+                Koordinat: {a['latitude']:.6f}, {a['longitude']:.6f}
+            </div>
+            """
+            folium.Marker(
+                location=[a["latitude"], a["longitude"]],
+                popup=folium.Popup(popup_html, max_width=250),
+                tooltip=f"🏛️ {a['nama_aset']} ({a['kategori']})",
+                icon=folium.Icon(color="green", icon="building", prefix="fa"),
+            ).add_to(fg_aset)
+        fg_aset.add_to(m)
+
+    # 3. Layer Lokasi Kuburan / Makam (KHUSUS Super Admin & Admin)
+    if role in ("super_admin", "admin") and show_makam:
+        fg_makam = folium.FeatureGroup(name="🪦 Lokasi Kuburan Warga Meninggal", show=True)
+        makam_rows = conn.execute("""
+            SELECT * FROM kematian WHERE latitude IS NOT NULL AND longitude IS NOT NULL
+        """).fetchall()
+        for mk in makam_rows:
+            tgl_lhr = format_tgl_indo(mk["tanggal_lahir"])
+            thn_lhr = mk["tahun_lahir"] or get_tahun(mk["tanggal_lahir"])
+            tgl_mng = format_tgl_indo(mk["tanggal_meninggal"])
+            thn_mng = mk["tahun_meninggal"] or get_tahun(mk["tanggal_meninggal"])
+            popup_html = f"""
+            <div style="width:260px">
+                <b>🪦 Alm/Almh. {mk['nama']}</b><br>
+                NIK: {mk['nik']}<br>
+                Lahir: {tgl_lhr} (Tahun {thn_lhr})<br>
+                Meninggal: {tgl_mng} (Tahun {thn_mng})<br>
+                Keluarga: {mk['keluarga_almarhum'] or '-'}<br>
+                Lokasi TPU: {mk['nama_tpu']}<br>
+                Blok/Patokan: {mk['blok_makam'] or '-'} ({mk['keterangan_makam'] or '-'})<br>
+                Koordinat: {mk['latitude']:.6f}, {mk['longitude']:.6f}
+            </div>
+            """
+            folium.Marker(
+                location=[mk["latitude"], mk["longitude"]],
+                popup=folium.Popup(popup_html, max_width=280),
+                tooltip=f"🪦 Makam: {mk['nama']} ({tgl_mng})",
+                icon=folium.Icon(color="darkred", icon="map-pin", prefix="fa"),
+            ).add_to(fg_makam)
+        fg_makam.add_to(m)
+
+    folium.LayerControl().add_to(m)
+    conn.close()
+    return m
+
+
+# ==========================================
+# HALAMAN DASHBOARD & PETA (SEMUA ROLE)
+# ==========================================
+def page_peta_dan_ringkasan(user):
+    role = user["role"]
+    conn = get_conn()
+
+    total_penduduk = conn.execute("SELECT COUNT(*) FROM penduduk WHERE status_hidup='Hidup'").fetchone()[0]
+    total_kk = conn.execute("SELECT COUNT(*) FROM penduduk WHERE status_keluarga='Kepala Keluarga' AND status_hidup='Hidup'").fetchone()[0]
+    kk_terpetakan = conn.execute("SELECT COUNT(*) FROM penduduk WHERE status_keluarga='Kepala Keluarga' AND status_hidup='Hidup' AND latitude IS NOT NULL").fetchone()[0]
+    total_aset = conn.execute("SELECT COUNT(*) FROM aset_desa").fetchone()[0]
+    total_meninggal = conn.execute("SELECT COUNT(*) FROM kematian").fetchone()[0]
+    conn.close()
+
+    if role == "user":
+        st.subheader(f"Selamat Datang, {user['nama_lengkap']}")
+        st.caption("Anda login sebagai **Warga (User)**. Peta menampilkan titik rumah Anda (oranye), rumah warga lain (biru), serta aset gampong (hijau).")
+
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Total Kepala Keluarga", f"{total_kk} KK")
+        c2.metric("Rumah KK Terpetakan", f"{kk_terpetakan} Titik")
+        c3.metric("Fasilitas & Aset Desa", f"{total_aset} Lokasi")
+
+        col_f1, col_f2 = st.columns(2)
+        show_kk = col_f1.checkbox("Tampilkan Rumah Kepala Keluarga (Rumah Saya & Warga)", value=True)
+        show_aset = col_f2.checkbox("Tampilkan Aset Desa (Kantor Desa, Meunasah, Kantor PKK, dll.)", value=True)
+
+        m = build_map(role="user", user_no_kk=user.get("no_kk"), show_kk=show_kk, show_aset=show_aset, show_makam=False)
+        st_folium(m, width=None, height=560, returned_objects=[])
+
+        conn = get_conn()
+        if user.get("no_kk"):
+            st.markdown("### 🏠 Informasi Keluarga & Titik Rumah Anda")
+            my_fam = pd.read_sql_query(
+                "SELECT nama AS Nama, status_keluarga AS Status, alamat AS Alamat, latitude AS Latitude, longitude AS Longitude FROM penduduk WHERE no_kk = ? AND status_hidup='Hidup'",
+                conn,
+                params=(user["no_kk"],),
+            )
+            st.dataframe(my_fam, use_container_width=True, hide_index=True)
+
+        st.markdown("### 🏛️ Daftar Aset & Fasilitas Gampong")
+        df_aset = pd.read_sql_query(
+            "SELECT nama_aset AS 'Nama Aset', kategori AS 'Kategori', deskripsi AS 'Keterangan', latitude AS 'Latitude', longitude AS 'Longitude' FROM aset_desa",
+            conn,
+        )
+        st.dataframe(df_aset, use_container_width=True, hide_index=True)
+        conn.close()
+
+    else:
+        st.subheader("🗺️ Peta Geografis Terintegrasi Gampong Mesjid Yaman")
+        c1, c2, c3, c4, c5 = st.columns(5)
+        c1.metric("Penduduk Hidup", f"{total_penduduk} Jiwa")
+        c2.metric("Kepala Keluarga", f"{total_kk} KK")
+        c3.metric("Rumah KK Terpetakan", f"{kk_terpetakan} Titik")
+        c4.metric("Data Kematian", f"{total_meninggal} Jiwa")
+        c5.metric("Aset Desa", f"{total_aset} Lokasi")
+
+        col_f1, col_f2, col_f3 = st.columns(3)
+        show_kk = col_f1.checkbox("🏠 Rumah Kepala Keluarga (Biru)", value=True)
+        show_aset = col_f2.checkbox("🏛️ Aset Desa (Hijau)", value=True)
+        show_makam = col_f3.checkbox("🪦 Lokasi Kuburan (Merah Tua)", value=True)
+
+        st.info("💡 **Tips:** Klik titik mana saja pada peta di bawah ini untuk menyalin koordinat Latitude & Longitude secara otomatis.")
+        m = build_map(role=role, show_kk=show_kk, show_aset=show_aset, show_makam=show_makam)
+        map_data = st_folium(m, width=None, height=560)
+
+        if map_data and map_data.get("last_clicked"):
+            clat = map_data["last_clicked"]["lat"]
+            clon = map_data["last_clicked"]["lng"]
+            st.success(f"📍 Koordinat Titik Terklik: **Latitude = `{clat:.6f}`** | **Longitude = `{clon:.6f}`**")
+
+
+# ==========================================
+# HALAMAN MANAJEMEN DATA PENDUDUK & LOKASI RUMAH KK
+# ==========================================
+def page_data_penduduk():
+    st.subheader("👨‍👩‍👧‍👦 Manajemen Data Penduduk & Titik Lokasi Rumah KK")
+    tab1, tab2, tab3, tab4 = st.tabs([
+        "📋 Daftar Penduduk",
+        "📍 Set Koordinat Rumah KK",
+        "➕ Tambah Penduduk",
+        "📥 Import / Cetak Excel",
+    ])
+
+    conn = get_conn()
+
+    with tab1:
+        col_s1, col_s2 = st.columns([2, 1])
+        search = col_s1.text_input("Cari Nama / NIK / Nomor KK:")
+        filter_status = col_s2.selectbox("Filter Status Keluarga:", ["Semua", "Kepala Keluarga", "Istri", "Anak", "Cucu", "Famili lain"])
+
+        query = "SELECT id, no_kk, nik, nama, tanggal_lahir, status_keluarga, alamat, status_hidup, latitude, longitude FROM penduduk WHERE 1=1"
+        params = []
+        if search:
+            query += " AND (nama LIKE ? OR nik LIKE ? OR no_kk LIKE ?)"
+            params.extend([f"%{search}%", f"%{search}%", f"%{search}%"])
+        if filter_status != "Semua":
+            query += " AND status_keluarga = ?"
+            params.append(filter_status)
+        query += " ORDER BY no_kk, CASE status_keluarga WHEN 'Kepala Keluarga' THEN 1 WHEN 'Istri' THEN 2 WHEN 'Anak' THEN 3 ELSE 4 END"
+
+        df_p = pd.read_sql_query(query, conn, params=params)
+        if not df_p.empty:
+            df_p["tanggal_lahir"] = df_p["tanggal_lahir"].apply(format_tgl_indo)
+        st.dataframe(df_p, use_container_width=True, hide_index=True)
+
+    with tab2:
+        st.markdown("#### Pemetaan Koordinat Rumah Kepala Keluarga")
+        kk_list = conn.execute("""
+            SELECT id, no_kk, nik, nama, alamat, latitude, longitude
+            FROM penduduk
+            WHERE status_keluarga = 'Kepala Keluarga' AND status_hidup = 'Hidup'
+            ORDER BY nama
+        """).fetchall()
+
+        kk_options = {f"{r['nama']} (KK: {r['no_kk']}) — {'✅ Sudah ada titik' if r['latitude'] else '⚠️ Belum ada titik'}": dict(r) for r in kk_list}
+        selected_label = st.selectbox("Pilih Kepala Keluarga:", list(kk_options.keys()))
+        selected_kk = kk_options[selected_label]
+
+        with st.form("form_koordinat_kk"):
+            c1, c2 = st.columns(2)
+            lat_val = c1.number_input("Latitude Rumah", value=float(selected_kk["latitude"] or DEFAULT_LAT), format="%.6f")
+            lon_val = c2.number_input("Longitude Rumah", value=float(selected_kk["longitude"] or DEFAULT_LON), format="%.6f")
+            alamat_val = st.text_input("Alamat / Dusun", value=selected_kk["alamat"] or "MESJID YAMAN")
+            save_coord = st.form_submit_button("Simpan Koordinat Rumah KK", type="primary")
+
+            if save_coord:
+                conn.execute(
+                    "UPDATE penduduk SET latitude = ?, longitude = ?, alamat = ? WHERE no_kk = ?",
+                    (lat_val, lon_val, alamat_val, selected_kk["no_kk"]),
+                )
+                conn.commit()
+                st.success(f"Koordinat rumah untuk KK **{selected_kk['nama']}** berhasil diperbarui!")
+                st.rerun()
+
+    with tab3:
+        st.markdown("#### Tambah Anggota / Kepala Keluarga Baru")
+        with st.form("form_tambah_penduduk"):
+            c1, c2 = st.columns(2)
+            nik_baru = c1.text_input("NIK (16 Digit)*")
+            kk_baru = c2.text_input("Nomor KK (16 Digit)*")
+            nama_baru = c1.text_input("Nama Lengkap*")
+            tgl_lahir_baru = c2.date_input("Tanggal Lahir", value=date(1990, 1, 1), min_value=date(1900, 1, 1), max_value=date.today())
+            status_baru = c1.selectbox("Status dalam Keluarga", ["Kepala Keluarga", "Istri", "Anak", "Cucu", "Famili lain"])
+            alamat_baru = c2.text_input("Alamat", value="MESJID YAMAN")
+            kec_baru = c1.text_input("Kecamatan", value="Mutiara")
+            lat_baru = c2.number_input("Latitude (Opsional untuk KK)", value=DEFAULT_LAT, format="%.6f")
+            lon_baru = c1.number_input("Longitude (Opsional untuk KK)", value=DEFAULT_LON, format="%.6f")
+
+            submit_p = st.form_submit_button("Simpan Data Penduduk", type="primary")
+            if submit_p:
+                if not nik_baru or not kk_baru or not nama_baru:
+                    st.error("NIK, Nomor KK, dan Nama Lengkap wajib diisi.")
+                else:
+                    try:
+                        conn.execute("""
+                            INSERT INTO penduduk (nik, no_kk, nama, tanggal_lahir, status_keluarga, alamat, kecamatan, kabupaten, provinsi, status_hidup, latitude, longitude)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, 'Pidie', 'Aceh', 'Hidup', ?, ?)
+                        """, (
+                            nik_baru.strip(),
+                            kk_baru.strip(),
+                            nama_baru.strip().upper(),
+                            str(tgl_lahir_baru),
+                            status_baru,
+                            alamat_baru,
+                            kec_baru,
+                            lat_baru,
+                            lon_baru,
+                        ))
+                        if status_baru == "Kepala Keluarga":
+                            conn.execute("""
+                                INSERT OR IGNORE INTO users (username, password_hash, nama_lengkap, role, nik, no_kk)
+                                VALUES (?, ?, ?, 'user', ?, ?)
+                            """, (nik_baru.strip(), hash_pw("123456"), nama_baru.strip().upper(), nik_baru.strip(), kk_baru.strip()))
+                        conn.commit()
+                        st.success(f"Data **{nama_baru.upper()}** berhasil ditambahkan.")
+                    except sqlite3.IntegrityError:
+                        st.error("NIK sudah terdaftar di dalam database.")
+
+    with tab4:
+        st.markdown("#### Cetak / Export Data Penduduk ke Format Excel (.xlsx)")
+        df_export = pd.read_sql_query("""
+            SELECT no_kk AS 'Nomor KK', nik AS 'NIK', nama AS 'Nama Lengkap',
+                   tanggal_lahir AS 'Tanggal Lahir', status_keluarga AS 'Status Keluarga',
+                   alamat AS 'Alamat', kecamatan AS 'Kecamatan', kabupaten AS 'Kabupaten',
+                   provinsi AS 'Provinsi', status_hidup AS 'Status Hidup',
+                   latitude AS 'Latitude', longitude AS 'Longitude'
+            FROM penduduk
+            ORDER BY no_kk, CASE status_keluarga WHEN 'Kepala Keluarga' THEN 1 WHEN 'Istri' THEN 2 WHEN 'Anak' THEN 3 ELSE 4 END
+        """, conn)
+        if not df_export.empty:
+            df_export.insert(0, "No", range(1, len(df_export) + 1))
+            df_export["Tahun Lahir"] = df_export["Tanggal Lahir"].apply(get_tahun)
+            df_export["Tanggal Lahir"] = df_export["Tanggal Lahir"].apply(format_tgl_indo)
+            # Susun ulang kolom agar Tahun Lahir tepat setelah Tanggal Lahir
+            cols = [
+                "No", "Nomor KK", "NIK", "Nama Lengkap", "Tanggal Lahir", "Tahun Lahir",
+                "Status Keluarga", "Alamat", "Kecamatan", "Kabupaten", "Provinsi",
+                "Status Hidup", "Latitude", "Longitude"
+            ]
+            df_export = df_export[cols]
+
+        excel_penduduk = generate_excel_bytes(
+            {"Data Penduduk": df_export},
+            "LAPORAN DATA KEPENDUDUKAN GAMPONG MESJID YAMAN"
+        )
+        st.download_button(
+            label="🖨️ Cetak / Download Data Penduduk (Excel .xlsx)",
+            data=excel_penduduk,
+            file_name=f"data_penduduk_mesjid_yaman_{date.today().strftime('%Y%m%d')}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            type="primary",
+        )
+
+        st.divider()
+        st.markdown("#### Upload File Excel Data Warga")
+        uploaded = st.file_uploader("Pilih file Excel (.xlsx)", type=["xlsx"])
+        if uploaded and st.button("Proses Import Excel"):
+            ins, upd = import_excel_to_db(uploaded)
+            st.success(f"Import selesai: **{ins}** data baru ditambahkan, **{upd}** data diperbarui.")
+
+    conn.close()
+
+
+# ==========================================
+# HALAMAN DATA KEMATIAN & LOKASI KUBURAN
+# ==========================================
+def page_data_kematian(user):
+    st.subheader("🪦 Pencatatan Data Kematian & Pemetaan Lokasi Kuburan")
+    conn = get_conn()
+
+    tab1, tab2 = st.tabs(["➕ Catat Kematian & Titik Kuburan", "📋 Daftar Warga Meninggal & Cetak Excel"])
+
+    with tab1:
+        warga_hidup = conn.execute("""
+            SELECT id, nik, no_kk, nama, tanggal_lahir, status_keluarga
+            FROM penduduk
+            WHERE status_hidup = 'Hidup'
+            ORDER BY nama
+        """).fetchall()
+
+        pilihan_warga = {"-- Input Manual (Tidak ada di daftar penduduk) --": None}
+        for w in warga_hidup:
+            pilihan_warga[f"{w['nama']} (NIK: {w['nik']} | {w['status_keluarga']})"] = dict(w)
+
+        selected_warga_label = st.selectbox("Pilih Penduduk Terdaftar:", list(pilihan_warga.keys()))
+        selected_warga = pilihan_warga[selected_warga_label]
+
+        # Otomatis siapkan tanggal lahir & keluarga almarhum jika warga terpilih dari database
+        default_dob = date(1960, 1, 1)
+        default_keluarga = ""
+        if selected_warga:
+            if selected_warga.get("tanggal_lahir"):
+                try:
+                    default_dob = datetime.strptime(selected_warga["tanggal_lahir"][:10], "%Y-%m-%d").date()
+                except Exception:
+                    parsed = parse_nik_dob(selected_warga["nik"])
+                    if parsed:
+                        default_dob = parsed
+            else:
+                parsed = parse_nik_dob(selected_warga["nik"])
+                if parsed:
+                    default_dob = parsed
+            default_keluarga = get_family_summary(conn, selected_warga["no_kk"], exclude_nik=selected_warga["nik"])
+
+        with st.form("form_kematian"):
+            c1, c2 = st.columns(2)
+            nama_alm = c1.text_input("Nama Almarhum/Almarhumah*", value=selected_warga["nama"] if selected_warga else "")
+            nik_alm = c2.text_input("NIK*", value=selected_warga["nik"] if selected_warga else "")
+
+            tgl_lahir_alm = c1.date_input(
+                "Tanggal Lahir Almarhum*",
+                value=default_dob,
+                min_value=date(1900, 1, 1),
+                max_value=date.today(),
+            )
+            tahun_lahir_alm = c2.text_input(
+                "Tahun Lahir Almarhum*",
+                value=str(tgl_lahir_alm.year),
+                help="Otomatis mengikuti Tahun dari Tanggal Lahir (dapat disesuaikan jika perlu).",
+            )
+
+            no_kk_alm = c1.text_input("Nomor KK", value=selected_warga["no_kk"] if selected_warga else "")
+            tgl_meninggal = c2.date_input("Tanggal Meninggal*", value=date.today(), min_value=date(1950, 1, 1), max_value=date.today())
+
+            tahun_meninggal = c1.text_input(
+                "Tahun Meninggal*",
+                value=str(tgl_meninggal.year),
+                help="Otomatis mengikuti Tahun dari Tanggal Meninggal.",
+            )
+            penyebab = c2.text_input("Penyebab Kematian / Keterangan", value="Sakit / Usia")
+
+            keluarga_alm = st.text_area(
+                "Keluarga Almarhum (Ahli Waris / Anggota 1 KK)*",
+                value=default_keluarga,
+                placeholder="Contoh: RUMADAH (Istri); NIRA FITRIANA (Anak); MUKSAL MINA (Anak)",
+            )
+
+            c3, c4 = st.columns(2)
+            nama_tpu = c3.text_input("Nama Lokasi Pemakaman (TPU)", value="TPU Gampong Mesjid Yaman")
+            blok_makam = c4.text_input("Blok / Sektor Kuburan", placeholder="Contoh: Blok A - Baris 3")
+            ket_makam = c3.text_input("Patokan / Ciri Nisan", placeholder="Contoh: Dekat pohon ketapang / batu nisan putih")
+            lat_makam = c4.number_input("Latitude Lokasi Kuburan*", value=5.282100, format="%.6f")
+            lon_makam = c3.number_input("Longitude Lokasi Kuburan*", value=95.979100, format="%.6f")
+
+            submit_kematian = st.form_submit_button("Simpan Data Kematian & Titik Kuburan", type="primary")
+            if submit_kematian:
+                if not nama_alm or not nik_alm:
+                    st.error("Nama Almarhum dan NIK wajib diisi.")
+                else:
+                    penduduk_id = selected_warga["id"] if selected_warga else None
+                    thn_lhr_final = tahun_lahir_alm.strip() or str(tgl_lahir_alm.year)
+                    thn_mng_final = tahun_meninggal.strip() or str(tgl_meninggal.year)
+                    kel_final = keluarga_alm.strip() if keluarga_alm.strip() else get_family_summary(conn, no_kk_alm.strip(), exclude_nik=nik_alm.strip())
+
+                    conn.execute("""
+                        INSERT INTO kematian (
+                            penduduk_id, nik, nama, tanggal_lahir, tahun_lahir, no_kk,
+                            keluarga_almarhum, tanggal_meninggal, tahun_meninggal, penyebab,
+                            nama_tpu, blok_makam, keterangan_makam, latitude, longitude, created_by
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, (
+                        penduduk_id,
+                        nik_alm.strip(),
+                        nama_alm.strip().upper(),
+                        str(tgl_lahir_alm),
+                        thn_lhr_final,
+                        no_kk_alm.strip(),
+                        kel_final,
+                        str(tgl_meninggal),
+                        thn_mng_final,
+                        penyebab,
+                        nama_tpu,
+                        blok_makam,
+                        ket_makam,
+                        lat_makam,
+                        lon_makam,
+                        user["username"],
+                    ))
+                    if penduduk_id:
+                        conn.execute("UPDATE penduduk SET status_hidup = 'Meninggal' WHERE id = ?", (penduduk_id,))
+                    else:
+                        conn.execute("UPDATE penduduk SET status_hidup = 'Meninggal' WHERE nik = ?", (nik_alm.strip(),))
+                    conn.commit()
+                    st.success(f"Data kematian **{nama_alm.upper()}** beserta lokasi kuburan berhasil disimpan!")
+                    st.rerun()
+
+    with tab2:
+        raw_k = conn.execute("""
+            SELECT id, nama, nik, tanggal_lahir, tahun_lahir, no_kk, keluarga_almarhum,
+                   tanggal_meninggal, tahun_meninggal, penyebab, nama_tpu, blok_makam,
+                   keterangan_makam, latitude, longitude
+            FROM kematian
+            ORDER BY tanggal_meninggal DESC
+        """).fetchall()
+
+        records = []
+        for idx, r in enumerate(raw_k, start=1):
+            kel_text = r["keluarga_almarhum"]
+            if not kel_text and r["no_kk"]:
+                kel_text = get_family_summary(conn, r["no_kk"], exclude_nik=r["nik"])
+            records.append({
+                "No": idx,
+                "ID": r["id"],
+                "Nama Almarhum": r["nama"],
+                "NIK": r["nik"],
+                "Tanggal Lahir": format_tgl_indo(r["tanggal_lahir"]),
+                "Tahun Lahir": r["tahun_lahir"] or get_tahun(r["tanggal_lahir"]),
+                "Keluarga Almarhum": kel_text or "-",
+                "Tanggal Meninggal": format_tgl_indo(r["tanggal_meninggal"]),
+                "Tahun Meninggal": r["tahun_meninggal"] or get_tahun(r["tanggal_meninggal"]),
+                "Penyebab": r["penyebab"] or "-",
+                "Lokasi TPU": r["nama_tpu"] or "-",
+                "Blok Makam": r["blok_makam"] or "-",
+                "Patokan Nisan": r["keterangan_makam"] or "-",
+                "Latitude": r["latitude"],
+                "Longitude": r["longitude"],
+            })
+
+        df_k = pd.DataFrame(records)
+        if df_k.empty:
+            df_k = pd.DataFrame(columns=[
+                "No", "ID", "Nama Almarhum", "NIK", "Tanggal Lahir", "Tahun Lahir",
+                "Keluarga Almarhum", "Tanggal Meninggal", "Tahun Meninggal",
+                "Penyebab", "Lokasi TPU", "Blok Makam", "Patokan Nisan", "Latitude", "Longitude"
+            ])
+
+        st.dataframe(df_k, use_container_width=True, hide_index=True)
+
+        # Tombol Cetak / Download Excel khusus Admin & Super Admin
+        df_k_excel = df_k.drop(columns=["ID"], errors="ignore")
+        excel_kematian = generate_excel_bytes(
+            {"Data Kematian & Makam": df_k_excel},
+            "LAPORAN DATA KEMATIAN & LOKASI KUBURAN GAMPONG MESJID YAMAN"
+        )
+        st.download_button(
+            label="🖨️ Cetak / Download Data Kematian (Excel .xlsx)",
+            data=excel_kematian,
+            file_name=f"data_kematian_mesjid_yaman_{date.today().strftime('%Y%m%d')}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            type="primary",
+        )
+
+        if not df_k.empty:
+            st.divider()
+            del_id = st.number_input("Hapus Data Kematian berdasarkan ID (status penduduk akan dikembalikan ke Hidup):", min_value=1, step=1)
+            if st.button("Hapus Record Kematian"):
+                rec = conn.execute("SELECT penduduk_id, nik FROM kematian WHERE id = ?", (del_id,)).fetchone()
+                if rec:
+                    conn.execute("DELETE FROM kematian WHERE id = ?", (del_id,))
+                    if rec["penduduk_id"]:
+                        conn.execute("UPDATE penduduk SET status_hidup = 'Hidup' WHERE id = ?", (rec["penduduk_id"],))
+                    conn.commit()
+                    st.warning("Data kematian dihapus dan status penduduk dikembalikan menjadi Hidup.")
+                    st.rerun()
+
+    conn.close()
+
+
+# ==========================================
+# HALAMAN MANAJEMEN ASET & FASILITAS DESA
+# ==========================================
+def page_aset_desa():
+    st.subheader("🏛️ Manajemen Aset & Fasilitas Gampong")
+    st.caption("Kelola titik lokasi Kantor Desa, Meunasah, Kantor PKK, Posyandu, Balai Pengajian, dll. (Dapat dilihat oleh seluruh Warga).")
+
+    conn = get_conn()
+    c1, c2 = st.columns([1.2, 1])
+
+    with c1:
+        st.markdown("#### Daftar Aset Desa Terdaftar")
+        df_a = pd.read_sql_query("SELECT id AS ID, nama_aset AS 'Nama Aset', kategori AS Kategori, deskripsi AS Keterangan, latitude AS Latitude, longitude AS Longitude FROM aset_desa", conn)
+        st.dataframe(df_a, use_container_width=True, hide_index=True)
+
+        df_a_excel = df_a.drop(columns=["ID"], errors="ignore").copy()
+        df_a_excel.insert(0, "No", range(1, len(df_a_excel) + 1))
+        excel_aset = generate_excel_bytes(
+            {"Aset & Fasilitas Desa": df_a_excel},
+            "DAFTAR ASET & FASILITAS GAMPONG MESJID YAMAN"
+        )
+        st.download_button(
+            label="🖨️ Cetak / Download Data Aset Desa (Excel .xlsx)",
+            data=excel_aset,
+            file_name=f"data_aset_desa_mesjid_yaman_{date.today().strftime('%Y%m%d')}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+
+        if not df_a.empty:
+            id_hapus = st.number_input("ID Aset yang akan dihapus:", min_value=1, step=1)
+            if st.button("Hapus Aset Desa"):
+                conn.execute("DELETE FROM aset_desa WHERE id = ?", (id_hapus,))
+                conn.commit()
+                st.warning("Aset desa telah dihapus.")
+                st.rerun()
+
+    with c2:
+        st.markdown("#### Tambah Aset Desa Baru")
+        with st.form("form_aset"):
+            nama_aset = st.text_input("Nama Aset / Fasilitas*", placeholder="Contoh: Kantor PKK Gampong")
+            kategori = st.selectbox("Kategori", ["Kantor Desa", "Meunasah / Ibadah", "Kantor PKK", "Posyandu / Kesehatan", "Pendidikan / Sosial", "Infrastruktur / Lainnya"])
+            deskripsi = st.text_area("Deskripsi Singkat", placeholder="Keterangan fungsi atau alamat bangunan")
+            lat_a = st.number_input("Latitude*", value=DEFAULT_LAT, format="%.6f")
+            lon_a = st.number_input("Longitude*", value=DEFAULT_LON, format="%.6f")
+            if st.form_submit_button("Simpan Aset Desa", type="primary"):
+                if not nama_aset:
+                    st.error("Nama aset wajib diisi.")
+                else:
+                    conn.execute(
+                        "INSERT INTO aset_desa (nama_aset, kategori, deskripsi, latitude, longitude) VALUES (?, ?, ?, ?, ?)",
+                        (nama_aset.strip(), kategori, deskripsi.strip(), lat_a, lon_a),
+                    )
+                    conn.commit()
+                    st.success(f"Aset **{nama_aset}** berhasil ditambahkan ke peta!")
+                    st.rerun()
+
+    conn.close()
+
+
+# ==========================================
+# HALAMAN CETAK REKAP LENGKAP EXCEL (ADMIN & SUPER ADMIN)
+# ==========================================
+def page_cetak_laporan_excel():
+    st.subheader("🖨️ Pusat Cetak Laporan Excel (.xlsx)")
+    st.caption("Unduh buku kerja Excel terpadu (multi-sheet) atau laporan terpisah untuk keperluan administrasi Gampong Mesjid Yaman.")
+
+    conn = get_conn()
+
+    # 1. Data Penduduk
+    df_penduduk = pd.read_sql_query("""
+        SELECT no_kk AS 'Nomor KK', nik AS 'NIK', nama AS 'Nama Lengkap',
+               tanggal_lahir AS 'Tanggal Lahir', status_keluarga AS 'Status Keluarga',
+               alamat AS 'Alamat', kecamatan AS 'Kecamatan', kabupaten AS 'Kabupaten',
+               provinsi AS 'Provinsi', status_hidup AS 'Status Hidup',
+               latitude AS 'Latitude', longitude AS 'Longitude'
+        FROM penduduk
+        ORDER BY no_kk, CASE status_keluarga WHEN 'Kepala Keluarga' THEN 1 WHEN 'Istri' THEN 2 WHEN 'Anak' THEN 3 ELSE 4 END
+    """, conn)
+    if not df_penduduk.empty:
+        df_penduduk.insert(0, "No", range(1, len(df_penduduk) + 1))
+        df_penduduk["Tahun Lahir"] = df_penduduk["Tanggal Lahir"].apply(get_tahun)
+        df_penduduk["Tanggal Lahir"] = df_penduduk["Tanggal Lahir"].apply(format_tgl_indo)
+        df_penduduk = df_penduduk[[
+            "No", "Nomor KK", "NIK", "Nama Lengkap", "Tanggal Lahir", "Tahun Lahir",
+            "Status Keluarga", "Alamat", "Kecamatan", "Kabupaten", "Provinsi",
+            "Status Hidup", "Latitude", "Longitude"
+        ]]
+
+    # 2. Data Kematian
+    raw_k = conn.execute("""
+        SELECT nama, nik, tanggal_lahir, tahun_lahir, no_kk, keluarga_almarhum,
+               tanggal_meninggal, tahun_meninggal, penyebab, nama_tpu, blok_makam,
+               keterangan_makam, latitude, longitude
+        FROM kematian
+        ORDER BY tanggal_meninggal DESC
+    """).fetchall()
+    kematian_rows = []
+    for idx, r in enumerate(raw_k, start=1):
+        kel_text = r["keluarga_almarhum"] or get_family_summary(conn, r["no_kk"], exclude_nik=r["nik"])
+        kematian_rows.append({
+            "No": idx,
+            "Nama Almarhum": r["nama"],
+            "NIK": r["nik"],
+            "Tanggal Lahir": format_tgl_indo(r["tanggal_lahir"]),
+            "Tahun Lahir": r["tahun_lahir"] or get_tahun(r["tanggal_lahir"]),
+            "Keluarga Almarhum": kel_text or "-",
+            "Tanggal Meninggal": format_tgl_indo(r["tanggal_meninggal"]),
+            "Tahun Meninggal": r["tahun_meninggal"] or get_tahun(r["tanggal_meninggal"]),
+            "Penyebab": r["penyebab"] or "-",
+            "Lokasi TPU": r["nama_tpu"] or "-",
+            "Blok Makam": r["blok_makam"] or "-",
+            "Patokan Nisan": r["keterangan_makam"] or "-",
+            "Latitude": r["latitude"],
+            "Longitude": r["longitude"],
+        })
+    df_kematian = pd.DataFrame(kematian_rows)
+    if df_kematian.empty:
+        df_kematian = pd.DataFrame(columns=[
+            "No", "Nama Almarhum", "NIK", "Tanggal Lahir", "Tahun Lahir",
+            "Keluarga Almarhum", "Tanggal Meninggal", "Tahun Meninggal",
+            "Penyebab", "Lokasi TPU", "Blok Makam", "Patokan Nisan", "Latitude", "Longitude"
+        ])
+
+    # 3. Data Aset Desa
+    df_aset = pd.read_sql_query("""
+        SELECT nama_aset AS 'Nama Aset', kategori AS 'Kategori', deskripsi AS 'Keterangan',
+               latitude AS 'Latitude', longitude AS 'Longitude'
+        FROM aset_desa
+    """, conn)
+    if not df_aset.empty:
+        df_aset.insert(0, "No", range(1, len(df_aset) + 1))
+
+    conn.close()
+
+    c1, c2 = st.columns(2)
+    with c1:
+        st.info(
+            "**Rekapitulasi Data Siap Cetak:**\n"
+            f"- Total Data Penduduk: **{len(df_penduduk)}** jiwa\n"
+            f"- Total Data Kematian: **{len(df_kematian)}** jiwa\n"
+            f"- Total Aset & Fasilitas Desa: **{len(df_aset)}** lokasi"
+        )
+        excel_all = generate_excel_bytes(
+            {
+                "Data Penduduk": df_penduduk,
+                "Data Kematian": df_kematian,
+                "Aset & Fasilitas Desa": df_aset,
+            },
+            "BUKU INDUK KEPENDUDUKAN, KEMATIAN & ASET GAMPONG MESJID YAMAN"
+        )
+        st.download_button(
+            label="📥 Download Laporan Lengkap (3 Sheet dalam 1 File Excel)",
+            data=excel_all,
+            file_name=f"laporan_lengkap_gampong_mesjid_yaman_{date.today().strftime('%Y%m%d')}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            type="primary",
+            use_container_width=True,
+        )
+
+    with c2:
+        st.markdown("#### Unduh Per Kategori")
+        excel_k = generate_excel_bytes(
+            {"Data Kematian": df_kematian},
+            "LAPORAN DATA KEMATIAN GAMPONG MESJID YAMAN"
+        )
+        st.download_button(
+            label="🪦 Download Khusus Data Kematian (.xlsx)",
+            data=excel_k,
+            file_name=f"data_kematian_mesjid_yaman_{date.today().strftime('%Y%m%d')}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            use_container_width=True,
+        )
+
+        excel_p = generate_excel_bytes(
+            {"Data Penduduk": df_penduduk},
+            "LAPORAN DATA PENDUDUK GAMPONG MESJID YAMAN"
+        )
+        st.download_button(
+            label="👨‍👩‍👧‍👦 Download Khusus Data Penduduk (.xlsx)",
+            data=excel_p,
+            file_name=f"data_penduduk_mesjid_yaman_{date.today().strftime('%Y%m%d')}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            use_container_width=True,
+        )
+
+
+# ==========================================
+# HALAMAN MANAJEMEN PENGGUNA (KHUSUS SUPER ADMIN)
+# ==========================================
+def page_manajemen_user():
+    st.subheader("🔐 Manajemen Entitas Pengguna (Super Admin, Admin & User)")
+    conn = get_conn()
+
+    tab1, tab2 = st.tabs(["👥 Daftar Akun Terdaftar", "➕ Tambah Akun Admin / User"])
+
+    with tab1:
+        df_u = pd.read_sql_query("""
+            SELECT id AS ID, username AS Username, nama_lengkap AS 'Nama Lengkap',
+                   role AS Role, nik AS NIK, no_kk AS 'Nomor KK',
+                   CASE is_active WHEN 1 THEN 'Aktif' ELSE 'Nonaktif' END AS Status
+            FROM users
+            ORDER BY CASE role WHEN 'super_admin' THEN 1 WHEN 'admin' THEN 2 ELSE 3 END, nama_lengkap
+        """, conn)
+        st.dataframe(df_u, use_container_width=True, hide_index=True)
+
+        st.markdown("#### Ubah Status / Reset Password Akun")
+        c1, c2, c3 = st.columns(3)
+        target_user = c1.text_input("Username Target:")
+        aksi = c2.selectbox("Aksi:", ["Reset Password ke 123456", "Aktifkan Akun", "Nonaktifkan Akun"])
+        if c3.button("Terapkan Aksi"):
+            if target_user == "superadmin":
+                st.error("Akun utama superadmin tidak dapat dinonaktifkan.")
+            else:
+                if aksi == "Reset Password ke 123456":
+                    conn.execute("UPDATE users SET password_hash = ? WHERE username = ?", (hash_pw("123456"), target_user.strip()))
+                elif aksi == "Aktifkan Akun":
+                    conn.execute("UPDATE users SET is_active = 1 WHERE username = ?", (target_user.strip(),))
+                elif aksi == "Nonaktifkan Akun":
+                    conn.execute("UPDATE users SET is_active = 0 WHERE username = ?", (target_user.strip(),))
+                conn.commit()
+                st.success(f"Aksi '{aksi}' berhasil diterapkan pada **{target_user}**.")
+                st.rerun()
+
+    with tab2:
+        with st.form("form_user_baru"):
+            c1, c2 = st.columns(2)
+            u_name = c1.text_input("Username*")
+            u_pass = c2.text_input("Password*", type="password")
+            u_nama = c1.text_input("Nama Lengkap*")
+            u_role = c2.selectbox("Entitas / Role*", ["admin", "user", "super_admin"])
+            u_nik = c1.text_input("NIK (Wajib jika role = user)")
+            u_kk = c2.text_input("Nomor KK (Wajib jika role = user agar titik rumah tampil)")
+            if st.form_submit_button("Buat Akun", type="primary"):
+                if not u_name or not u_pass or not u_nama:
+                    st.error("Username, Password, dan Nama Lengkap wajib diisi.")
+                else:
+                    try:
+                        conn.execute(
+                            "INSERT INTO users (username, password_hash, nama_lengkap, role, nik, no_kk) VALUES (?, ?, ?, ?, ?, ?)",
+                            (u_name.strip(), hash_pw(u_pass), u_nama.strip(), u_role, u_nik.strip() or None, u_kk.strip() or None),
+                        )
+                        conn.commit()
+                        st.success(f"Akun **{u_name}** ({u_role}) berhasil dibuat.")
+                        st.rerun()
+                    except sqlite3.IntegrityError:
+                        st.error("Username sudah digunakan.")
+
+    conn.close()
+
+
+# ==========================================
+# ROUTING UTAMA APLIKASI
+# ==========================================
+if st.session_state.user is None:
+    login_page()
+else:
+    user = st.session_state.user
+    role = user["role"]
+
+    with st.sidebar:
+        st.markdown("### 🕌 SIG Gampong Mesjid Yaman")
+        st.write(f"**Nama:** {user['nama_lengkap']}")
+        role_badge = {"super_admin": "👑 Super Admin", "admin": "🛡️ Admin Gampong", "user": "👤 Warga (User)"}
+        st.write(f"**Entitas:** {role_badge.get(role, role)}")
+        st.divider()
+
+        if role == "super_admin":
+            menu = st.radio(
+                "Menu Navigasi:",
+                [
+                    "🗺️ Peta Terintegrasi & Dashboard",
+                    "👨‍👩‍👧‍👦 Data Penduduk & Rumah KK",
+                    "🪦 Data Kematian & Lokasi Kuburan",
+                    "🏛️ Aset & Fasilitas Desa",
+                    "🖨️ Cetak Laporan Excel",
+                    "🔐 Manajemen Admin & User",
+                ],
+            )
+        elif role == "admin":
+            menu = st.radio(
+                "Menu Navigasi:",
+                [
+                    "🗺️ Peta Terintegrasi & Dashboard",
+                    "👨‍👩‍👧‍👦 Data Penduduk & Rumah KK",
+                    "🪦 Data Kematian & Lokasi Kuburan",
+                    "🏛️ Aset & Fasilitas Desa",
+                    "🖨️ Cetak Laporan Excel",
+                ],
+            )
+        else:
+            menu = st.radio(
+                "Menu Navigasi:",
+                [
+                    "🗺️ Peta Rumah & Aset Desa",
+                ],
+            )
+
+        st.divider()
+        if st.button("🚪 Logout", use_container_width=True):
+            st.session_state.user = None
+            st.rerun()
+
+    if menu in ("🗺️ Peta Terintegrasi & Dashboard", "🗺️ Peta Rumah & Aset Desa"):
+        page_peta_dan_ringkasan(user)
+    elif menu == "👨‍👩‍👧‍👦 Data Penduduk & Rumah KK":
+        page_data_penduduk()
+    elif menu == "🪦 Data Kematian & Lokasi Kuburan":
+        page_data_kematian(user)
+    elif menu == "🏛️ Aset & Fasilitas Desa":
+        page_aset_desa()
+    elif menu == "🖨️ Cetak Laporan Excel":
+        page_cetak_laporan_excel()
+    elif menu == "🔐 Manajemen Admin & User":
+        page_manajemen_user()
