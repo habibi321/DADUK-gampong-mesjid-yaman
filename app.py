@@ -13,7 +13,7 @@ from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 
 # ==========================================
-# KONFIGURASI HALAMAN & TEMA RESPONSIF
+# KONFIGURASI HALAMAN & TEMA BARU (ROYAL NAVY & GOLD)
 # ==========================================
 st.set_page_config(
     page_title="Data Penduduk & Aset Gampong Mesjid Yaman",
@@ -33,7 +33,6 @@ HEADER_IMAGE_CANDIDATES = [
 
 
 def get_header_image_data_uri() -> str:
-    """Membaca file foto header dari repositori dan mengubahnya menjadi Data URI base64."""
     for path in HEADER_IMAGE_CANDIDATES:
         if os.path.exists(path):
             ext = os.path.splitext(path)[1].lower().replace(".", "")
@@ -50,31 +49,32 @@ def inject_custom_css():
         .block-container {
             padding-top: 1.3rem;
             padding-bottom: 2.5rem;
-            max-width: 1320px;
+            max-width: 1340px;
         }
+        /* Hero Banner Royal Navy & Gold */
         .hero-banner {
             background-size: cover;
             background-position: center 35%;
-            padding: 2.2rem 1.85rem;
+            padding: 2.15rem 1.85rem;
             border-radius: 16px;
             color: #ffffff;
             margin-bottom: 1.25rem;
-            box-shadow: 0 10px 28px rgba(15, 76, 58, 0.22);
-            border: 1px solid rgba(255, 255, 255, 0.18);
+            box-shadow: 0 10px 28px rgba(30, 58, 138, 0.24);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            border-bottom: 4px solid #f59e0b;
             position: relative;
             overflow: hidden;
         }
         .hero-badge {
             display: inline-block;
-            background: rgba(15, 76, 58, 0.85);
-            border: 1px solid rgba(255, 255, 255, 0.35);
+            background: rgba(245, 158, 11, 0.92);
+            color: #0f172a;
             padding: 0.3rem 0.85rem;
             border-radius: 999px;
             font-size: 0.78rem;
-            font-weight: 700;
+            font-weight: 800;
             letter-spacing: 0.4px;
             margin-bottom: 0.65rem;
-            color: #ffffff;
         }
         .hero-title {
             font-size: 1.7rem;
@@ -87,52 +87,54 @@ def inject_custom_css():
         .hero-subtitle {
             font-size: 0.95rem;
             margin: 0;
-            color: #f1f5f9;
+            color: #e2e8f0;
             font-weight: 500;
             text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
         }
+        /* Kartu Statistik Navy & Amber */
         .stat-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
             gap: 0.85rem;
             margin-bottom: 1.2rem;
         }
         .stat-card {
-            background: #ffffff;
-            border: 1px solid #e2e8f0;
-            border-left: 4px solid #0f4c3a;
+            background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+            border: 1px solid #dbeafe;
+            border-left: 5px solid #1d4ed8;
             border-radius: 12px;
             padding: 0.95rem 1.15rem;
-            box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+            box-shadow: 0 2px 10px rgba(30, 58, 138, 0.06);
         }
         .stat-label {
             font-size: 0.8rem;
-            color: #64748b;
+            color: #475569;
             font-weight: 600;
             margin-bottom: 0.2rem;
         }
         .stat-value {
             font-size: 1.45rem;
             font-weight: 800;
-            color: #0f4c3a;
+            color: #1e3a8a;
             line-height: 1.2;
         }
         .stat-desc {
             font-size: 0.75rem;
-            color: #94a3b8;
+            color: #64748b;
             margin-top: 0.2rem;
         }
+        /* Legenda Peta */
         .legend-bar {
             display: flex;
             flex-wrap: wrap;
             gap: 0.6rem;
-            background: #f8fafc;
-            border: 1px solid #e2e8f0;
+            background: #eff6ff;
+            border: 1px solid #bfdbfe;
             padding: 0.65rem 1rem;
             border-radius: 12px;
             margin-bottom: 0.85rem;
             font-size: 0.84rem;
-            color: #334155;
+            color: #1e293b;
         }
         .legend-item {
             display: inline-flex;
@@ -141,8 +143,28 @@ def inject_custom_css():
             background: #ffffff;
             padding: 0.25rem 0.65rem;
             border-radius: 8px;
-            border: 1px solid #e2e8f0;
+            border: 1px solid #dbeafe;
             font-weight: 500;
+        }
+        /* Tombol Utama Biru Navy */
+        div.stButton > button[kind="primary"],
+        div.stFormSubmitButton > button[kind="primary"],
+        div.stDownloadButton > button[kind="primary"] {
+            background-color: #1d4ed8;
+            border-color: #1d4ed8;
+            color: #ffffff;
+            border-radius: 10px;
+            font-weight: 600;
+        }
+        div.stButton > button[kind="primary"]:hover,
+        div.stFormSubmitButton > button[kind="primary"]:hover,
+        div.stDownloadButton > button[kind="primary"]:hover {
+            background-color: #1e3a8a;
+            border-color: #1e3a8a;
+        }
+        div.stButton > button {
+            border-radius: 10px;
+            font-weight: 600;
         }
         .stTabs [data-baseweb="tab-list"] {
             gap: 6px;
@@ -151,10 +173,6 @@ def inject_custom_css():
         .stTabs [data-baseweb="tab"] {
             border-radius: 10px 10px 0 0;
             padding: 0.55rem 1rem;
-            font-weight: 600;
-        }
-        div.stButton > button {
-            border-radius: 10px;
             font-weight: 600;
         }
         @media (max-width: 768px) {
@@ -192,11 +210,11 @@ def render_hero(badge: str, title: str, subtitle: str):
     img_uri = get_header_image_data_uri()
     if img_uri:
         bg_style = (
-            f"background-image: linear-gradient(120deg, rgba(11, 56, 43, 0.82) 0%, "
-            f"rgba(18, 84, 64, 0.68) 55%, rgba(15, 23, 42, 0.62) 100%), url('{img_uri}');"
+            f"background-image: linear-gradient(120deg, rgba(15, 23, 42, 0.84) 0%, "
+            f"rgba(30, 58, 138, 0.72) 55%, rgba(29, 78, 216, 0.62) 100%), url('{img_uri}');"
         )
     else:
-        bg_style = "background: linear-gradient(135deg, #0f4c3a 0%, #1b6b52 55%, #238567 100%);"
+        bg_style = "background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 55%, #1d4ed8 100%);"
 
     html_banner = (
         f'<div class="hero-banner" style="{bg_style}">'
@@ -209,7 +227,6 @@ def render_hero(badge: str, title: str, subtitle: str):
 
 
 def render_stat_cards(items: list):
-    """Merender kartu statistik dalam satu baris HTML rapat agar tidak dianggap code block oleh Markdown."""
     cards = []
     for label, value, desc in items:
         cards.append(
@@ -271,6 +288,18 @@ def parse_nik_dob(nik: str):
         except Exception:
             pass
     return None
+
+
+def sanitize_coord(lat_val, lon_val):
+    """Memastikan koordinat berada pada rentang derajat GPS yang valid (menghindari salah ketik koma/titik)."""
+    try:
+        lat = float(lat_val)
+        lon = float(lon_val)
+        if abs(lat) > 90 or abs(lon) > 180:
+            return DEFAULT_LAT, DEFAULT_LON
+        return lat, lon
+    except Exception:
+        return DEFAULT_LAT, DEFAULT_LON
 
 
 def format_tgl_indo(tgl_str) -> str:
@@ -514,16 +543,16 @@ def generate_excel_bytes(sheets_dict: dict, title_banner: str) -> bytes:
 
             ws.merge_cells(f"A1:{end_col_letter}1")
             ws["A1"] = f"{title_banner} — {sheet_name.upper()}"
-            ws["A1"].font = Font(name="Calibri", size=13, bold=True, color="0F4C3A")
+            ws["A1"].font = Font(name="Calibri", size=13, bold=True, color="1E3A8A")
             ws["A1"].alignment = Alignment(horizontal="left", vertical="center")
 
             ws.merge_cells(f"A2:{end_col_letter}2")
             ws["A2"] = f"Gampong Mesjid Yaman, Kec. Mutiara, Kab. Pidie | Dicetak pada: {datetime.now().strftime('%d-%m-%Y %H:%M WIB')}"
             ws["A2"].font = Font(name="Calibri", size=10, italic=True, color="4A5568")
 
-            header_fill = PatternFill(start_color="0F4C3A", end_color="0F4C3A", fill_type="solid")
+            header_fill = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
             header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
-            zebra_fill = PatternFill(start_color="F4FBF8", end_color="F4FBF8", fill_type="solid")
+            zebra_fill = PatternFill(start_color="EFF6FF", end_color="EFF6FF", fill_type="solid")
             thin_side = Side(style="thin", color="CBD5E0")
             cell_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
 
@@ -587,6 +616,53 @@ def get_family_summary(conn, no_kk: str, exclude_nik: str = None) -> str:
 
 
 # ==========================================
+# KOMPONEN PETA PEMILIH KOORDINAT (KLIK PETA)
+# ==========================================
+def render_coordinate_picker_map(init_lat: float, init_lon: float, key_prefix: str):
+    """Menampilkan peta interaktif untuk mengambil koordinat Latitude & Longitude dengan satu klik."""
+    safe_lat, safe_lon = sanitize_coord(init_lat, init_lon)
+    state_lat_key = f"{key_prefix}_picked_lat"
+    state_lon_key = f"{key_prefix}_picked_lon"
+
+    if state_lat_key not in st.session_state:
+        st.session_state[state_lat_key] = safe_lat
+    if state_lon_key not in st.session_state:
+        st.session_state[state_lon_key] = safe_lon
+
+    cur_lat = st.session_state[state_lat_key]
+    cur_lon = st.session_state[state_lon_key]
+
+    st.info("🗺️ **Ambil Titik Koordinat dari Peta:** Klik langsung pada titik lokasi rumah di peta di bawah ini untuk mengisi Latitude & Longitude secara otomatis.")
+    m_pick = folium.Map(location=[cur_lat, cur_lon], zoom_start=17, tiles="OpenStreetMap")
+    folium.TileLayer(
+        tiles="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        attr="Esri World Imagery",
+        name="Citra Satelit",
+        overlay=False,
+        control=True,
+    ).add_to(m_pick)
+
+    folium.Marker(
+        location=[cur_lat, cur_lon],
+        tooltip=f"Titik Terpilih ({cur_lat:.6f}, {cur_lon:.6f})",
+        icon=folium.Icon(color="red", icon="crosshairs", prefix="fa"),
+    ).add_to(m_pick)
+    folium.LayerControl().add_to(m_pick)
+
+    map_res = st_folium(m_pick, width=None, height=340, key=f"{key_prefix}_map")
+    if map_res and map_res.get("last_clicked"):
+        clicked_lat = round(float(map_res["last_clicked"]["lat"]), 6)
+        clicked_lon = round(float(map_res["last_clicked"]["lng"]), 6)
+        if clicked_lat != cur_lat or clicked_lon != cur_lon:
+            st.session_state[state_lat_key] = clicked_lat
+            st.session_state[state_lon_key] = clicked_lon
+            st.rerun()
+
+    st.success(f"📍 Koordinat Aktif: **Latitude = `{st.session_state[state_lat_key]:.6f}`** | **Longitude = `{st.session_state[state_lon_key]:.6f}`**")
+    return st.session_state[state_lat_key], st.session_state[state_lon_key]
+
+
+# ==========================================
 # STATE SESI PENGGUNA (DEFAULT: USER PUBLIK TANPA LOGIN)
 # ==========================================
 if "auth_user" not in st.session_state:
@@ -639,19 +715,20 @@ def render_admin_login_form():
 
 
 # ==========================================
-# FUNGSI PEMBUATAN PETA INTERAKTIF
+# FUNGSI PEMBUATAN PETA INTERAKTIF (KK, PENDUDUK, ASET, MAKAM)
 # ==========================================
-def build_map(role: str, selected_no_kk: str = None, show_kk=True, show_aset=True, show_makam=True):
+def build_map(role: str, selected_no_kk: str = None, show_kk=True, show_penduduk=True, show_aset=True, show_makam=True):
     conn = get_conn()
     center_lat, center_lon, zoom_lvl = DEFAULT_LAT, DEFAULT_LON, 16
 
     if role == "user" and selected_no_kk:
         own = conn.execute(
-            "SELECT latitude, longitude FROM penduduk WHERE no_kk = ? AND status_keluarga = 'Kepala Keluarga' AND latitude IS NOT NULL",
+            "SELECT latitude, longitude FROM penduduk WHERE no_kk = ? AND status_hidup = 'Hidup' AND latitude IS NOT NULL AND longitude IS NOT NULL LIMIT 1",
             (selected_no_kk,),
         ).fetchone()
         if own:
-            center_lat, center_lon, zoom_lvl = own["latitude"], own["longitude"], 18
+            s_lat, s_lon = sanitize_coord(own["latitude"], own["longitude"])
+            center_lat, center_lon, zoom_lvl = s_lat, s_lon, 18
 
     m = folium.Map(location=[center_lat, center_lon], zoom_start=zoom_lvl, tiles="OpenStreetMap")
 
@@ -663,6 +740,7 @@ def build_map(role: str, selected_no_kk: str = None, show_kk=True, show_aset=Tru
         control=True,
     ).add_to(m)
 
+    # 1. Layer Rumah Kepala Keluarga
     if show_kk:
         fg_kk = folium.FeatureGroup(name="🏠 Rumah Kepala Keluarga", show=True)
         kk_rows = conn.execute("""
@@ -676,6 +754,7 @@ def build_map(role: str, selected_no_kk: str = None, show_kk=True, show_aset=Tru
         """).fetchall()
 
         for r in kk_rows:
+            lat_v, lon_v = sanitize_coord(r["latitude"], r["longitude"])
             is_own_house = (role == "user" and selected_no_kk and r["no_kk"] == selected_no_kk)
             color = "orange" if is_own_house else "blue"
             icon_name = "star" if is_own_house else "home"
@@ -683,56 +762,104 @@ def build_map(role: str, selected_no_kk: str = None, show_kk=True, show_aset=Tru
 
             if role == "user":
                 popup_html = (
-                    f'<div style="width:230px;font-family:sans-serif;">'
+                    f'<div style="width:235px;font-family:sans-serif;">'
                     f'<b>{label_prefix}{r["nama"]}</b><br>'
                     f'Alamat: {r["alamat"]}<br>'
-                    f'Jumlah Anggota: {r["jml_jiwa"]} Jiwa<br>'
-                    f'Koordinat: {r["latitude"]:.6f}, {r["longitude"]:.6f}</div>'
+                    f'Jumlah Anggota: <b>{r["jml_jiwa"]} Jiwa</b><br>'
+                    f'Koordinat: {lat_v:.6f}, {lon_v:.6f}</div>'
                 )
             else:
                 popup_html = (
-                    f'<div style="width:250px;font-family:sans-serif;">'
+                    f'<div style="width:255px;font-family:sans-serif;">'
                     f'<b>{label_prefix}{r["nama"]}</b><br>'
                     f'No. KK: {r["no_kk"]}<br>'
                     f'NIK KK: {r["nik"]}<br>'
                     f'Alamat: {r["alamat"]}<br>'
-                    f'Jumlah Jiwa Hidup: {r["jml_jiwa"]} Jiwa<br>'
-                    f'Koordinat: {r["latitude"]:.6f}, {r["longitude"]:.6f}</div>'
+                    f'Jumlah Jiwa Hidup: <b>{r["jml_jiwa"]} Jiwa</b><br>'
+                    f'Koordinat: {lat_v:.6f}, {lon_v:.6f}</div>'
                 )
 
             folium.Marker(
-                location=[r["latitude"], r["longitude"]],
+                location=[lat_v, lon_v],
                 popup=folium.Popup(popup_html, max_width=270),
-                tooltip=f"{label_prefix}{r['nama']}",
+                tooltip=f"{label_prefix}{r['nama']} ({r['jml_jiwa']} Jiwa)",
                 icon=folium.Icon(color=color, icon=icon_name, prefix="fa"),
             ).add_to(fg_kk)
         fg_kk.add_to(m)
 
+    # 2. Layer Marker Lokasi Penduduk (Anggota Keluarga / Individu Terpetakan)
+    if show_penduduk:
+        fg_penduduk = folium.FeatureGroup(name="👤 Lokasi Penduduk (Individu)", show=True)
+        p_rows = conn.execute("""
+            SELECT p.*,
+                   (SELECT COUNT(*) FROM penduduk p2 WHERE p2.no_kk = p.no_kk AND p2.status_hidup = 'Hidup') as jml_jiwa
+            FROM penduduk p
+            WHERE p.status_keluarga != 'Kepala Keluarga'
+              AND p.status_hidup = 'Hidup'
+              AND p.latitude IS NOT NULL
+              AND p.longitude IS NOT NULL
+        """).fetchall()
+
+        for pr in p_rows:
+            lat_v, lon_v = sanitize_coord(pr["latitude"], pr["longitude"])
+            if role == "user":
+                popup_html = (
+                    f'<div style="width:230px;font-family:sans-serif;">'
+                    f'<b>👤 Penduduk: {pr["nama"]}</b><br>'
+                    f'Status: {pr["status_keluarga"]}<br>'
+                    f'Alamat: {pr["alamat"]}<br>'
+                    f'Anggota 1 KK: {pr["jml_jiwa"]} Jiwa<br>'
+                    f'Koordinat: {lat_v:.6f}, {lon_v:.6f}</div>'
+                )
+            else:
+                popup_html = (
+                    f'<div style="width:250px;font-family:sans-serif;">'
+                    f'<b>👤 Penduduk: {pr["nama"]}</b><br>'
+                    f'NIK: {pr["nik"]}<br>'
+                    f'No. KK: {pr["no_kk"]}<br>'
+                    f'Status: {pr["status_keluarga"]}<br>'
+                    f'Alamat: {pr["alamat"]}<br>'
+                    f'Anggota 1 KK: {pr["jml_jiwa"]} Jiwa<br>'
+                    f'Koordinat: {lat_v:.6f}, {lon_v:.6f}</div>'
+                )
+
+            folium.Marker(
+                location=[lat_v, lon_v],
+                popup=folium.Popup(popup_html, max_width=270),
+                tooltip=f"👤 {pr['nama']} ({pr['status_keluarga']})",
+                icon=folium.Icon(color="purple", icon="user", prefix="fa"),
+            ).add_to(fg_penduduk)
+        fg_penduduk.add_to(m)
+
+    # 3. Layer Aset Desa
     if show_aset:
         fg_aset = folium.FeatureGroup(name="🏛️ Aset & Fasilitas Desa", show=True)
         aset_rows = conn.execute("SELECT * FROM aset_desa").fetchall()
         for a in aset_rows:
+            lat_v, lon_v = sanitize_coord(a["latitude"], a["longitude"])
             popup_html = (
                 f'<div style="width:235px;font-family:sans-serif;">'
                 f'<b>🏛️ {a["nama_aset"]}</b><br>'
                 f'Kategori: <i>{a["kategori"]}</i><br>'
                 f'Keterangan: {a["deskripsi"] or "-"}<br>'
-                f'Koordinat: {a["latitude"]:.6f}, {a["longitude"]:.6f}</div>'
+                f'Koordinat: {lat_v:.6f}, {lon_v:.6f}</div>'
             )
             folium.Marker(
-                location=[a["latitude"], a["longitude"]],
+                location=[lat_v, lon_v],
                 popup=folium.Popup(popup_html, max_width=260),
                 tooltip=f"🏛️ {a['nama_aset']} ({a['kategori']})",
                 icon=folium.Icon(color="green", icon="building", prefix="fa"),
             ).add_to(fg_aset)
         fg_aset.add_to(m)
 
+    # 4. Layer Lokasi Kuburan / Makam (KHUSUS Super Admin & Admin)
     if role in ("super_admin", "admin") and show_makam:
         fg_makam = folium.FeatureGroup(name="🪦 Lokasi Kuburan Warga Meninggal", show=True)
         makam_rows = conn.execute("""
             SELECT * FROM kematian WHERE latitude IS NOT NULL AND longitude IS NOT NULL
         """).fetchall()
         for mk in makam_rows:
+            lat_v, lon_v = sanitize_coord(mk["latitude"], mk["longitude"])
             tgl_lhr = format_tgl_indo(mk["tanggal_lahir"])
             thn_lhr = mk["tahun_lahir"] or get_tahun(mk["tanggal_lahir"])
             tgl_mng = format_tgl_indo(mk["tanggal_meninggal"])
@@ -746,10 +873,10 @@ def build_map(role: str, selected_no_kk: str = None, show_kk=True, show_aset=Tru
                 f'Keluarga: {mk["keluarga_almarhum"] or "-"}<br>'
                 f'Lokasi TPU: {mk["nama_tpu"]}<br>'
                 f'Blok/Patokan: {mk["blok_makam"] or "-"} ({mk["keterangan_makam"] or "-"})<br>'
-                f'Koordinat: {mk["latitude"]:.6f}, {mk["longitude"]:.6f}</div>'
+                f'Koordinat: {lat_v:.6f}, {lon_v:.6f}</div>'
             )
             folium.Marker(
-                location=[mk["latitude"], mk["longitude"]],
+                location=[lat_v, lon_v],
                 popup=folium.Popup(popup_html, max_width=285),
                 tooltip=f"🪦 Makam: {mk['nama']} ({tgl_mng})",
                 icon=folium.Icon(color="darkred", icon="map-pin", prefix="fa"),
@@ -772,10 +899,11 @@ def page_publik_warga():
     total_aset = conn.execute("SELECT COUNT(*) FROM aset_desa").fetchone()[0]
 
     kk_list = conn.execute("""
-        SELECT no_kk, nama, alamat, latitude, longitude
-        FROM penduduk
-        WHERE status_keluarga='Kepala Keluarga' AND status_hidup='Hidup'
-        ORDER BY nama
+        SELECT p.no_kk, p.nama, p.alamat, p.latitude, p.longitude,
+               (SELECT COUNT(*) FROM penduduk p2 WHERE p2.no_kk = p.no_kk AND p2.status_hidup = 'Hidup') AS jml_jiwa
+        FROM penduduk p
+        WHERE p.status_keluarga='Kepala Keluarga' AND p.status_hidup='Hidup'
+        ORDER BY p.nama
     """).fetchall()
     conn.close()
 
@@ -792,12 +920,12 @@ def page_publik_warga():
         ("Fasilitas & Aset Desa", f"{total_aset} Lokasi", "Kantor Keuchik, Meunasah, PKK, dll."),
     ])
 
-    pilihan_rumah = {"-- Tampilkan Semua Rumah Warga & Aset Desa --": None}
+    pilihan_rumah = {"-- Tampilkan Semua Rumah Warga, Penduduk & Aset Desa --": None}
     for r in kk_list:
         status_titik = "📍 Ada Titik" if r["latitude"] is not None else "⏳ Belum Dipetakan"
-        pilihan_rumah[f"{r['nama']} — {r['alamat']} ({status_titik})"] = dict(r)
+        pilihan_rumah[f"{r['nama']} ({r['jml_jiwa']} Jiwa) — {r['alamat']} ({status_titik})"] = dict(r)
 
-    col_sel, col_chk1, col_chk2 = st.columns([2.2, 1, 1])
+    col_sel, col_chk1, col_chk2, col_chk3 = st.columns([2.1, 0.9, 1, 0.9])
     selected_label = col_sel.selectbox(
         "🔍 Cari & Tandai Rumah Anda (Pilih Nama Kepala Keluarga):",
         list(pilihan_rumah.keys()),
@@ -805,13 +933,15 @@ def page_publik_warga():
     selected_kk = pilihan_rumah.get(selected_label)
     selected_no_kk = selected_kk["no_kk"] if selected_kk else None
 
-    show_kk = col_chk1.checkbox("🏠 Rumah Warga", value=True)
-    show_aset = col_chk2.checkbox("🏛️ Aset Desa", value=True)
+    show_kk = col_chk1.checkbox("🏠 Rumah KK", value=True)
+    show_penduduk = col_chk2.checkbox("👤 Lokasi Penduduk", value=True)
+    show_aset = col_chk3.checkbox("🏛️ Aset Desa", value=True)
 
     legend_html = (
         '<div class="legend-bar">'
         '<span class="legend-item">⭐ <b>Oranye:</b> Rumah Anda (Terpilih)</span>'
         '<span class="legend-item">🏠 <b>Biru:</b> Rumah Kepala Keluarga</span>'
+        '<span class="legend-item">👤 <b>Ungu:</b> Lokasi Penduduk Terpetakan</span>'
         '<span class="legend-item">🏛️ <b>Hijau:</b> Aset & Fasilitas Desa</span>'
         '</div>'
     )
@@ -820,12 +950,19 @@ def page_publik_warga():
     if selected_kk and selected_kk["latitude"] is None:
         st.warning(f"Titik koordinat GPS rumah **{selected_kk['nama']}** belum diinput oleh Admin Gampong.")
 
-    m = build_map(role="user", selected_no_kk=selected_no_kk, show_kk=show_kk, show_aset=show_aset, show_makam=False)
+    m = build_map(
+        role="user",
+        selected_no_kk=selected_no_kk,
+        show_kk=show_kk,
+        show_penduduk=show_penduduk,
+        show_aset=show_aset,
+        show_makam=False,
+    )
     st_folium(m, width=None, height=540, returned_objects=[])
 
     conn = get_conn()
     if selected_kk:
-        st.markdown(f"### 🏠 Informasi Keluarga & Titik Rumah: **{selected_kk['nama']}**")
+        st.markdown(f"### 🏠 Informasi Keluarga & Titik Rumah: **{selected_kk['nama']}** ({selected_kk['jml_jiwa']} Jiwa)")
         my_fam = pd.read_sql_query(
             """
             SELECT nama AS 'Nama Anggota Keluarga',
@@ -846,20 +983,22 @@ def page_publik_warga():
         )
         st.dataframe(my_fam, use_container_width=True, hide_index=True)
 
-    st.markdown("### 👨‍👩‍👧‍👦 Rekapitulasi Data Kepala Keluarga Gampong")
-    cari_publik = st.text_input("Cari Nama Kepala Keluarga / Alamat:")
+    st.markdown("### 👨‍👩‍👧‍👦 Rekapitulasi Data Keluarga & Jumlah Jiwa Gampong")
+    cari_publik = st.text_input("Cari Nama Kepala Keluarga / Anggota / Alamat:")
     q_pub = """
         SELECT p.nama AS 'Nama Kepala Keluarga',
                p.alamat AS 'Alamat / Dusun',
-               (SELECT COUNT(*) FROM penduduk p2 WHERE p2.no_kk = p.no_kk AND p2.status_hidup = 'Hidup') AS 'Jumlah Anggota (Jiwa)',
+               (SELECT COUNT(*) FROM penduduk p2 WHERE p2.no_kk = p.no_kk AND p2.status_hidup = 'Hidup') AS 'Jumlah Jiwa',
+               p.latitude AS 'Latitude',
+               p.longitude AS 'Longitude',
                CASE WHEN p.latitude IS NOT NULL THEN 'Sudah Terpetakan' ELSE 'Belum Dipetakan' END AS 'Status Peta'
         FROM penduduk p
         WHERE p.status_keluarga = 'Kepala Keluarga' AND p.status_hidup = 'Hidup'
     """
     p_params = []
     if cari_publik:
-        q_pub += " AND (p.nama LIKE ? OR p.alamat LIKE ?)"
-        p_params.extend([f"%{cari_publik}%", f"%{cari_publik}%"])
+        q_pub += " AND (p.nama LIKE ? OR p.alamat LIKE ? OR p.no_kk IN (SELECT no_kk FROM penduduk WHERE nama LIKE ?))"
+        p_params.extend([f"%{cari_publik}%", f"%{cari_publik}%", f"%{cari_publik}%"])
     q_pub += " ORDER BY p.nama"
     df_kk_pub = pd.read_sql_query(q_pub, conn, params=p_params)
     st.dataframe(df_kk_pub, use_container_width=True, hide_index=True)
@@ -898,7 +1037,7 @@ def page_peta_admin(user):
     render_hero(
         f"🛡️ PANEL KENDALI {role_title.upper()}",
         "🕌 Data Penduduk & Aset Gampong Mesjid Yaman",
-        "Pantau sebaran rumah kepala keluarga, aset gampong, serta lokasi pemakaman warga dalam satu peta interaktif.",
+        "Pantau sebaran rumah kepala keluarga, titik lokasi penduduk, aset gampong, serta lokasi pemakaman warga.",
     )
 
     render_stat_cards([
@@ -909,13 +1048,14 @@ def page_peta_admin(user):
         ("Aset & Fasilitas", f"{total_aset} Lokasi", "Fasilitas umum gampong"),
     ])
 
-    col_f1, col_f2, col_f3 = st.columns(3)
-    show_kk = col_f1.checkbox("🏠 Rumah Kepala Keluarga (Biru)", value=True)
-    show_aset = col_f2.checkbox("🏛️ Aset Desa (Hijau)", value=True)
-    show_makam = col_f3.checkbox("🪦 Lokasi Kuburan (Merah Tua)", value=True)
+    col_f1, col_f2, col_f3, col_f4 = st.columns(4)
+    show_kk = col_f1.checkbox("🏠 Rumah KK (Biru)", value=True)
+    show_penduduk = col_f2.checkbox("👤 Lokasi Penduduk (Ungu)", value=True)
+    show_aset = col_f3.checkbox("🏛️ Aset Desa (Hijau)", value=True)
+    show_makam = col_f4.checkbox("🪦 Kuburan (Merah Tua)", value=True)
 
-    st.info("💡 **Tips:** Klik titik mana saja pada peta di bawah ini untuk mengambil koordinat Latitude & Longitude secara otomatis.")
-    m = build_map(role=role, show_kk=show_kk, show_aset=show_aset, show_makam=show_makam)
+    st.info("💡 **Tips:** Klik titik mana saja pada peta di bawah ini untuk melihat koordinat Latitude & Longitude secara otomatis.")
+    m = build_map(role=role, show_kk=show_kk, show_penduduk=show_penduduk, show_aset=show_aset, show_makam=show_makam)
     map_data = st_folium(m, width=None, height=540)
 
     if map_data and map_data.get("last_clicked"):
@@ -925,13 +1065,13 @@ def page_peta_admin(user):
 
 
 # ==========================================
-# HALAMAN MANAJEMEN DATA PENDUDUK (TAMBAH, EDIT, HAPUS, KOORDINAT, EXCEL)
+# HALAMAN MANAJEMEN DATA PENDUDUK (TAMBAH, EDIT, HAPUS, PETA KOORDINAT, EXCEL)
 # ==========================================
 def page_data_penduduk(user):
     render_hero(
         "👨‍👩‍👧‍👦 ADMINISTRASI KEPENDUDUKAN",
         "Manajemen Data Penduduk & Titik Rumah KK",
-        "Kelola tambah, ubah (edit), hapus data penduduk, atur titik koordinat rumah, serta cetak laporan Excel.",
+        "Kelola tambah, ubah (edit), hapus data penduduk, ambil titik koordinat langsung dari peta, serta cetak laporan Excel.",
     )
 
     tab1, tab2, tab3, tab4, tab5 = st.tabs([
@@ -944,33 +1084,51 @@ def page_data_penduduk(user):
 
     conn = get_conn()
 
+    # TAB 1: DAFTAR PENDUDUK (DENGAN KOLOM JUMLAH JIWA)
     with tab1:
         col_s1, col_s2, col_s3 = st.columns([2, 1, 1])
         search = col_s1.text_input("🔍 Cari Nama / NIK / Nomor KK:")
         filter_status = col_s2.selectbox("Status Keluarga:", ["Semua", "Kepala Keluarga", "Istri", "Anak", "Cucu", "Famili lain"])
         filter_hidup = col_s3.selectbox("Status Hidup:", ["Semua", "Hidup", "Meninggal"])
 
-        query = "SELECT id, no_kk, nik, nama, tanggal_lahir, status_keluarga, alamat, status_hidup, latitude, longitude FROM penduduk WHERE 1=1"
+        query = """
+            SELECT p.id AS ID,
+                   p.no_kk AS 'Nomor KK',
+                   p.nik AS 'NIK',
+                   p.nama AS 'Nama Lengkap',
+                   p.tanggal_lahir AS 'Tanggal Lahir',
+                   p.status_keluarga AS 'Status Keluarga',
+                   (SELECT COUNT(*) FROM penduduk p2 WHERE p2.no_kk = p.no_kk AND p2.status_hidup = 'Hidup') AS 'Jumlah Jiwa (1 KK)',
+                   p.alamat AS 'Alamat',
+                   p.status_hidup AS 'Status Hidup',
+                   p.latitude AS 'Latitude',
+                   p.longitude AS 'Longitude'
+            FROM penduduk p
+            WHERE 1=1
+        """
         params = []
         if search:
-            query += " AND (nama LIKE ? OR nik LIKE ? OR no_kk LIKE ?)"
+            query += " AND (p.nama LIKE ? OR p.nik LIKE ? OR p.no_kk LIKE ?)"
             params.extend([f"%{search}%", f"%{search}%", f"%{search}%"])
         if filter_status != "Semua":
-            query += " AND status_keluarga = ?"
+            query += " AND p.status_keluarga = ?"
             params.append(filter_status)
         if filter_hidup != "Semua":
-            query += " AND status_hidup = ?"
+            query += " AND p.status_hidup = ?"
             params.append(filter_hidup)
-        query += " ORDER BY no_kk, CASE status_keluarga WHEN 'Kepala Keluarga' THEN 1 WHEN 'Istri' THEN 2 WHEN 'Anak' THEN 3 ELSE 4 END"
+        query += " ORDER BY p.no_kk, CASE p.status_keluarga WHEN 'Kepala Keluarga' THEN 1 WHEN 'Istri' THEN 2 WHEN 'Anak' THEN 3 ELSE 4 END"
 
         df_p = pd.read_sql_query(query, conn, params=params)
         if not df_p.empty:
-            df_p["tanggal_lahir"] = df_p["tanggal_lahir"].apply(format_tgl_indo)
-        st.caption(f"Menampilkan **{len(df_p)}** data penduduk.")
+            df_p["Tanggal Lahir"] = df_p["Tanggal Lahir"].apply(format_tgl_indo)
+        st.caption(f"Menampilkan **{len(df_p)}** data penduduk beserta jumlah jiwa per Nomor KK.")
         st.dataframe(df_p, use_container_width=True, hide_index=True)
 
+    # TAB 2: TAMBAH PENDUDUK BARU (DENGAN PETA KLIK KOORDINAT)
     with tab2:
         st.markdown("#### ➕ Tambah Anggota / Kepala Keluarga Baru")
+        picked_add_lat, picked_add_lon = render_coordinate_picker_map(DEFAULT_LAT, DEFAULT_LON, key_prefix="add_penduduk")
+
         with st.form("form_tambah_penduduk"):
             c1, c2 = st.columns(2)
             nik_baru = c1.text_input("NIK (16 Digit)*")
@@ -981,14 +1139,16 @@ def page_data_penduduk(user):
             alamat_baru = c2.text_input("Alamat / Dusun", value="MESJID YAMAN")
             kec_baru = c1.text_input("Kecamatan", value="Mutiara")
             kab_baru = c2.text_input("Kabupaten", value="Pidie")
-            lat_baru = c1.number_input("Latitude Rumah (Opsional)", value=DEFAULT_LAT, format="%.6f")
-            lon_baru = c2.number_input("Longitude Rumah (Opsional)", value=DEFAULT_LON, format="%.6f")
+            lat_baru = c1.number_input("Latitude Lokasi (Terisi otomatis dari klik peta)", value=float(picked_add_lat), format="%.6f")
+            lon_baru = c2.number_input("Longitude Lokasi (Terisi otomatis dari klik peta)", value=float(picked_add_lon), format="%.6f")
+            apply_kk_add = st.checkbox("Terapkan koordinat ini ke seluruh anggota dalam 1 Nomor KK yang sama", value=True)
 
             submit_p = st.form_submit_button("💾 Simpan Data Penduduk Baru", type="primary")
             if submit_p:
                 if not nik_baru or not kk_baru or not nama_baru:
                     st.error("NIK, Nomor KK, dan Nama Lengkap wajib diisi.")
                 else:
+                    clean_lat, clean_lon = sanitize_coord(lat_baru, lon_baru)
                     try:
                         conn.execute("""
                             INSERT INTO penduduk (
@@ -1005,35 +1165,55 @@ def page_data_penduduk(user):
                             alamat_baru.strip(),
                             kec_baru.strip(),
                             kab_baru.strip(),
-                            lat_baru,
-                            lon_baru,
+                            clean_lat,
+                            clean_lon,
                         ))
+                        if apply_kk_add:
+                            conn.execute(
+                                "UPDATE penduduk SET latitude = ?, longitude = ? WHERE no_kk = ?",
+                                (clean_lat, clean_lon, kk_baru.strip()),
+                            )
                         conn.commit()
-                        st.success(f"Data **{nama_baru.upper()}** berhasil ditambahkan!")
+                        st.success(f"Data **{nama_baru.upper()}** berhasil ditambahkan dengan koordinat ({clean_lat:.6f}, {clean_lon:.6f})!")
                         st.rerun()
                     except sqlite3.IntegrityError:
                         st.error("NIK sudah terdaftar di dalam database.")
 
+    # TAB 3: EDIT & HAPUS PENDUDUK (DENGAN PETA KLIK KOORDINAT)
     with tab3:
         st.markdown("#### ✏️ Edit & 🗑️ Hapus Data Penduduk")
         all_penduduk = conn.execute("""
-            SELECT id, nik, no_kk, nama, tanggal_lahir, status_keluarga, alamat,
-                   kecamatan, kabupaten, provinsi, status_hidup, latitude, longitude
-            FROM penduduk
-            ORDER BY nama
+            SELECT p.id, p.nik, p.no_kk, p.nama, p.tanggal_lahir, p.status_keluarga, p.alamat,
+                   p.kecamatan, p.kabupaten, p.provinsi, p.status_hidup, p.latitude, p.longitude,
+                   (SELECT COUNT(*) FROM penduduk p2 WHERE p2.no_kk = p.no_kk AND p2.status_hidup = 'Hidup') AS jml_jiwa
+            FROM penduduk p
+            ORDER BY p.nama
         """).fetchall()
 
         if not all_penduduk:
             st.warning("Belum ada data penduduk di database.")
         else:
             pilihan_edit = {
-                f"{r['nama']} — NIK: {r['nik']} ({r['status_keluarga']} | {r['status_hidup']})": dict(r)
+                f"{r['nama']} — NIK: {r['nik']} ({r['status_keluarga']} | {r['jml_jiwa']} Jiwa | {r['status_hidup']})": dict(r)
                 for r in all_penduduk
             }
             pilih_label = st.selectbox("Pilih Penduduk yang Akan Diedit atau Dihapus:", list(pilihan_edit.keys()))
             target_p = pilihan_edit.get(pilih_label)
 
             if target_p:
+                # Sinkronkan koordinat peta saat memilih penduduk berbeda
+                if st.session_state.get("edit_last_target_id") != target_p["id"]:
+                    st.session_state["edit_last_target_id"] = target_p["id"]
+                    init_lat, init_lon = sanitize_coord(target_p["latitude"], target_p["longitude"])
+                    st.session_state["edit_penduduk_picked_lat"] = init_lat
+                    st.session_state["edit_penduduk_picked_lon"] = init_lon
+
+                picked_edit_lat, picked_edit_lon = render_coordinate_picker_map(
+                    st.session_state["edit_penduduk_picked_lat"],
+                    st.session_state["edit_penduduk_picked_lon"],
+                    key_prefix="edit_penduduk",
+                )
+
                 default_tgl = date(1990, 1, 1)
                 if target_p.get("tanggal_lahir"):
                     try:
@@ -1054,7 +1234,7 @@ def page_data_penduduk(user):
                 cur_hidup = target_p["status_hidup"] if target_p["status_hidup"] in hidup_list else "Hidup"
 
                 with st.form("form_edit_penduduk"):
-                    st.markdown(f"**Mengubah Data ID #{target_p['id']} — {target_p['nama']}**")
+                    st.markdown(f"**Mengubah Data ID #{target_p['id']} — {target_p['nama']} (Jumlah Jiwa 1 KK: {target_p['jml_jiwa']} Jiwa)**")
                     ec1, ec2 = st.columns(2)
                     edit_nik = ec1.text_input("NIK*", value=target_p["nik"])
                     edit_kk = ec2.text_input("Nomor KK*", value=target_p["no_kk"])
@@ -1064,14 +1244,16 @@ def page_data_penduduk(user):
                     edit_hidup = ec2.selectbox("Status Hidup", hidup_list, index=hidup_list.index(cur_hidup))
                     edit_alamat = ec1.text_input("Alamat / Dusun", value=target_p["alamat"] or "MESJID YAMAN")
                     edit_kec = ec2.text_input("Kecamatan", value=target_p["kecamatan"] or "Mutiara")
-                    edit_lat = ec1.number_input("Latitude", value=float(target_p["latitude"] if target_p["latitude"] is not None else DEFAULT_LAT), format="%.6f")
-                    edit_lon = ec2.number_input("Longitude", value=float(target_p["longitude"] if target_p["longitude"] is not None else DEFAULT_LON), format="%.6f")
+                    edit_lat = ec1.number_input("Latitude (Terisi otomatis dari klik peta)", value=float(picked_edit_lat), format="%.6f")
+                    edit_lon = ec2.number_input("Longitude (Terisi otomatis dari klik peta)", value=float(picked_edit_lon), format="%.6f")
+                    apply_kk_edit = st.checkbox("Terapkan titik koordinat ini ke seluruh anggota keluarga (1 Nomor KK)", value=True)
 
                     save_edit = st.form_submit_button("💾 Simpan Perubahan Data", type="primary")
                     if save_edit:
                         if not edit_nik.strip() or not edit_kk.strip() or not edit_nama.strip():
                             st.error("NIK, Nomor KK, dan Nama Lengkap wajib diisi.")
                         else:
+                            clean_lat, clean_lon = sanitize_coord(edit_lat, edit_lon)
                             try:
                                 conn.execute("""
                                     UPDATE penduduk
@@ -1087,12 +1269,17 @@ def page_data_penduduk(user):
                                     edit_hidup,
                                     edit_alamat.strip(),
                                     edit_kec.strip(),
-                                    edit_lat,
-                                    edit_lon,
+                                    clean_lat,
+                                    clean_lon,
                                     target_p["id"],
                                 ))
+                                if apply_kk_edit:
+                                    conn.execute(
+                                        "UPDATE penduduk SET latitude = ?, longitude = ?, alamat = ? WHERE no_kk = ?",
+                                        (clean_lat, clean_lon, edit_alamat.strip(), edit_kk.strip()),
+                                    )
                                 conn.commit()
-                                st.success(f"Perubahan data untuk **{edit_nama.strip().upper()}** berhasil disimpan!")
+                                st.success(f"Perubahan data & koordinat ({clean_lat:.6f}, {clean_lon:.6f}) untuk **{edit_nama.strip().upper()}** berhasil disimpan!")
                                 st.rerun()
                             except sqlite3.IntegrityError:
                                 st.error("NIK baru tersebut sudah digunakan oleh penduduk lain.")
@@ -1108,52 +1295,76 @@ def page_data_penduduk(user):
                     st.success(f"Data penduduk **{target_p['nama']}** berhasil dihapus permanen.")
                     st.rerun()
 
+    # TAB 4: SET KOORDINAT RUMAH KK (DENGAN PETA KLIK KOORDINAT)
     with tab4:
         st.markdown("#### 📍 Pemetaan Koordinat Rumah Kepala Keluarga")
         kk_list = conn.execute("""
-            SELECT id, no_kk, nik, nama, alamat, latitude, longitude
-            FROM penduduk
-            WHERE status_keluarga = 'Kepala Keluarga' AND status_hidup = 'Hidup'
-            ORDER BY nama
+            SELECT p.id, p.no_kk, p.nik, p.nama, p.alamat, p.latitude, p.longitude,
+                   (SELECT COUNT(*) FROM penduduk p2 WHERE p2.no_kk = p.no_kk AND p2.status_hidup = 'Hidup') AS jml_jiwa
+            FROM penduduk p
+            WHERE p.status_keluarga = 'Kepala Keluarga' AND p.status_hidup = 'Hidup'
+            ORDER BY p.nama
         """).fetchall()
 
         if not kk_list:
             st.warning("Belum ada data Kepala Keluarga di database.")
         else:
             kk_options = {
-                f"{r['nama']} (KK: {r['no_kk']}) — {'✅ Sudah ada titik' if r['latitude'] is not None else '⚠️ Belum ada titik'}": dict(r)
+                f"{r['nama']} ({r['jml_jiwa']} Jiwa | KK: {r['no_kk']}) — {'✅ Sudah ada titik' if r['latitude'] is not None else '⚠️ Belum ada titik'}": dict(r)
                 for r in kk_list
             }
             selected_label = st.selectbox("Pilih Kepala Keluarga:", list(kk_options.keys()))
             selected_kk = kk_options.get(selected_label)
 
             if selected_kk:
+                if st.session_state.get("kk_last_target_id") != selected_kk["id"]:
+                    st.session_state["kk_last_target_id"] = selected_kk["id"]
+                    init_lat, init_lon = sanitize_coord(selected_kk["latitude"], selected_kk["longitude"])
+                    st.session_state["kk_picker_picked_lat"] = init_lat
+                    st.session_state["kk_picker_picked_lon"] = init_lon
+
+                picked_kk_lat, picked_kk_lon = render_coordinate_picker_map(
+                    st.session_state["kk_picker_picked_lat"],
+                    st.session_state["kk_picker_picked_lon"],
+                    key_prefix="kk_picker",
+                )
+
                 with st.form("form_koordinat_kk"):
                     c1, c2 = st.columns(2)
-                    lat_val = c1.number_input("Latitude Rumah", value=float(selected_kk["latitude"] or DEFAULT_LAT), format="%.6f")
-                    lon_val = c2.number_input("Longitude Rumah", value=float(selected_kk["longitude"] or DEFAULT_LON), format="%.6f")
+                    lat_val = c1.number_input("Latitude Rumah", value=float(picked_kk_lat), format="%.6f")
+                    lon_val = c2.number_input("Longitude Rumah", value=float(picked_kk_lon), format="%.6f")
                     alamat_val = st.text_input("Alamat / Dusun", value=selected_kk["alamat"] or "MESJID YAMAN")
                     save_coord = st.form_submit_button("📍 Simpan Koordinat Rumah KK", type="primary")
 
                     if save_coord:
+                        clean_lat, clean_lon = sanitize_coord(lat_val, lon_val)
                         conn.execute(
                             "UPDATE penduduk SET latitude = ?, longitude = ?, alamat = ? WHERE no_kk = ?",
-                            (lat_val, lon_val, alamat_val, selected_kk["no_kk"]),
+                            (clean_lat, clean_lon, alamat_val, selected_kk["no_kk"]),
                         )
                         conn.commit()
-                        st.success(f"Koordinat rumah untuk KK **{selected_kk['nama']}** berhasil diperbarui!")
+                        st.success(f"Koordinat rumah untuk KK **{selected_kk['nama']}** ({selected_kk['jml_jiwa']} Jiwa) berhasil diperbarui!")
                         st.rerun()
 
+    # TAB 5: IMPORT & CETAK EXCEL
     with tab5:
         st.markdown("#### 🖨️ Cetak / Export Data Penduduk ke Format Excel (.xlsx)")
         df_export = pd.read_sql_query("""
-            SELECT no_kk AS 'Nomor KK', nik AS 'NIK', nama AS 'Nama Lengkap',
-                   tanggal_lahir AS 'Tanggal Lahir', status_keluarga AS 'Status Keluarga',
-                   alamat AS 'Alamat', kecamatan AS 'Kecamatan', kabupaten AS 'Kabupaten',
-                   provinsi AS 'Provinsi', status_hidup AS 'Status Hidup',
-                   latitude AS 'Latitude', longitude AS 'Longitude'
-            FROM penduduk
-            ORDER BY no_kk, CASE status_keluarga WHEN 'Kepala Keluarga' THEN 1 WHEN 'Istri' THEN 2 WHEN 'Anak' THEN 3 ELSE 4 END
+            SELECT p.no_kk AS 'Nomor KK',
+                   p.nik AS 'NIK',
+                   p.nama AS 'Nama Lengkap',
+                   p.tanggal_lahir AS 'Tanggal Lahir',
+                   p.status_keluarga AS 'Status Keluarga',
+                   (SELECT COUNT(*) FROM penduduk p2 WHERE p2.no_kk = p.no_kk AND p2.status_hidup = 'Hidup') AS 'Jumlah Jiwa (1 KK)',
+                   p.alamat AS 'Alamat',
+                   p.kecamatan AS 'Kecamatan',
+                   p.kabupaten AS 'Kabupaten',
+                   p.provinsi AS 'Provinsi',
+                   p.status_hidup AS 'Status Hidup',
+                   p.latitude AS 'Latitude',
+                   p.longitude AS 'Longitude'
+            FROM penduduk p
+            ORDER BY p.no_kk, CASE p.status_keluarga WHEN 'Kepala Keluarga' THEN 1 WHEN 'Istri' THEN 2 WHEN 'Anak' THEN 3 ELSE 4 END
         """, conn)
         if not df_export.empty:
             df_export.insert(0, "No", range(1, len(df_export) + 1))
@@ -1161,8 +1372,8 @@ def page_data_penduduk(user):
             df_export["Tanggal Lahir"] = df_export["Tanggal Lahir"].apply(format_tgl_indo)
             cols = [
                 "No", "Nomor KK", "NIK", "Nama Lengkap", "Tanggal Lahir", "Tahun Lahir",
-                "Status Keluarga", "Alamat", "Kecamatan", "Kabupaten", "Provinsi",
-                "Status Hidup", "Latitude", "Longitude"
+                "Status Keluarga", "Jumlah Jiwa (1 KK)", "Alamat", "Kecamatan",
+                "Kabupaten", "Provinsi", "Status Hidup", "Latitude", "Longitude"
             ]
             df_export = df_export[cols]
 
@@ -1223,6 +1434,8 @@ def page_data_kematian(user):
         selected_warga_label = st.selectbox("Pilih Penduduk Terdaftar:", list(pilihan_warga.keys()))
         selected_warga = pilihan_warga.get(selected_warga_label)
 
+        picked_makam_lat, picked_makam_lon = render_coordinate_picker_map(5.282100, 95.979100, key_prefix="makam_picker")
+
         default_dob = date(1960, 1, 1)
         default_keluarga = ""
         if selected_warga:
@@ -1274,14 +1487,15 @@ def page_data_kematian(user):
             nama_tpu = c3.text_input("Nama Lokasi Pemakaman (TPU)", value="TPU Gampong Mesjid Yaman")
             blok_makam = c4.text_input("Blok / Sektor Kuburan", placeholder="Contoh: Blok A - Baris 3")
             ket_makam = c3.text_input("Patokan / Ciri Nisan", placeholder="Contoh: Dekat pohon ketapang / batu nisan putih")
-            lat_makam = c4.number_input("Latitude Lokasi Kuburan*", value=5.282100, format="%.6f")
-            lon_makam = c3.number_input("Longitude Lokasi Kuburan*", value=95.979100, format="%.6f")
+            lat_makam = c4.number_input("Latitude Lokasi Kuburan*", value=float(picked_makam_lat), format="%.6f")
+            lon_makam = c3.number_input("Longitude Lokasi Kuburan*", value=float(picked_makam_lon), format="%.6f")
 
             submit_kematian = st.form_submit_button("💾 Simpan Data Kematian & Titik Kuburan", type="primary")
             if submit_kematian:
                 if not nama_alm or not nik_alm:
                     st.error("Nama Almarhum dan NIK wajib diisi.")
                 else:
+                    clean_lat, clean_lon = sanitize_coord(lat_makam, lon_makam)
                     penduduk_id = selected_warga["id"] if selected_warga else None
                     thn_lhr_final = tahun_lahir_alm.strip() or str(tgl_lahir_alm.year)
                     thn_mng_final = tahun_meninggal.strip() or str(tgl_meninggal.year)
@@ -1308,8 +1522,8 @@ def page_data_kematian(user):
                         nama_tpu,
                         blok_makam,
                         ket_makam,
-                        lat_makam,
-                        lon_makam,
+                        clean_lat,
+                        clean_lon,
                         user["username"],
                     ))
                     if penduduk_id:
@@ -1432,19 +1646,21 @@ def page_aset_desa():
 
     with c2:
         st.markdown("#### Tambah Aset Desa Baru")
+        picked_aset_lat, picked_aset_lon = render_coordinate_picker_map(DEFAULT_LAT, DEFAULT_LON, key_prefix="aset_picker")
         with st.form("form_aset"):
             nama_aset = st.text_input("Nama Aset / Fasilitas*", placeholder="Contoh: Kantor PKK Gampong")
             kategori = st.selectbox("Kategori", ["Kantor Desa", "Meunasah / Ibadah", "Kantor PKK", "Posyandu / Kesehatan", "Pendidikan / Sosial", "Infrastruktur / Lainnya"])
             deskripsi = st.text_area("Deskripsi Singkat", placeholder="Keterangan fungsi atau alamat bangunan")
-            lat_a = st.number_input("Latitude*", value=DEFAULT_LAT, format="%.6f")
-            lon_a = st.number_input("Longitude*", value=DEFAULT_LON, format="%.6f")
+            lat_a = st.number_input("Latitude*", value=float(picked_aset_lat), format="%.6f")
+            lon_a = st.number_input("Longitude*", value=float(picked_aset_lon), format="%.6f")
             if st.form_submit_button("💾 Simpan Aset Desa", type="primary"):
                 if not nama_aset:
                     st.error("Nama aset wajib diisi.")
                 else:
+                    clean_lat, clean_lon = sanitize_coord(lat_a, lon_a)
                     conn.execute(
                         "INSERT INTO aset_desa (nama_aset, kategori, deskripsi, latitude, longitude) VALUES (?, ?, ?, ?, ?)",
-                        (nama_aset.strip(), kategori, deskripsi.strip(), lat_a, lon_a),
+                        (nama_aset.strip(), kategori, deskripsi.strip(), clean_lat, clean_lon),
                     )
                     conn.commit()
                     st.success(f"Aset **{nama_aset}** berhasil ditambahkan ke peta!")
@@ -1466,13 +1682,21 @@ def page_cetak_laporan_excel():
     conn = get_conn()
 
     df_penduduk = pd.read_sql_query("""
-        SELECT no_kk AS 'Nomor KK', nik AS 'NIK', nama AS 'Nama Lengkap',
-               tanggal_lahir AS 'Tanggal Lahir', status_keluarga AS 'Status Keluarga',
-               alamat AS 'Alamat', kecamatan AS 'Kecamatan', kabupaten AS 'Kabupaten',
-               provinsi AS 'Provinsi', status_hidup AS 'Status Hidup',
-               latitude AS 'Latitude', longitude AS 'Longitude'
-        FROM penduduk
-        ORDER BY no_kk, CASE status_keluarga WHEN 'Kepala Keluarga' THEN 1 WHEN 'Istri' THEN 2 WHEN 'Anak' THEN 3 ELSE 4 END
+        SELECT p.no_kk AS 'Nomor KK',
+               p.nik AS 'NIK',
+               p.nama AS 'Nama Lengkap',
+               p.tanggal_lahir AS 'Tanggal Lahir',
+               p.status_keluarga AS 'Status Keluarga',
+               (SELECT COUNT(*) FROM penduduk p2 WHERE p2.no_kk = p.no_kk AND p2.status_hidup = 'Hidup') AS 'Jumlah Jiwa (1 KK)',
+               p.alamat AS 'Alamat',
+               p.kecamatan AS 'Kecamatan',
+               p.kabupaten AS 'Kabupaten',
+               p.provinsi AS 'Provinsi',
+               p.status_hidup AS 'Status Hidup',
+               p.latitude AS 'Latitude',
+               p.longitude AS 'Longitude'
+        FROM penduduk p
+        ORDER BY p.no_kk, CASE p.status_keluarga WHEN 'Kepala Keluarga' THEN 1 WHEN 'Istri' THEN 2 WHEN 'Anak' THEN 3 ELSE 4 END
     """, conn)
     if not df_penduduk.empty:
         df_penduduk.insert(0, "No", range(1, len(df_penduduk) + 1))
@@ -1480,8 +1704,8 @@ def page_cetak_laporan_excel():
         df_penduduk["Tanggal Lahir"] = df_penduduk["Tanggal Lahir"].apply(format_tgl_indo)
         df_penduduk = df_penduduk[[
             "No", "Nomor KK", "NIK", "Nama Lengkap", "Tanggal Lahir", "Tahun Lahir",
-            "Status Keluarga", "Alamat", "Kecamatan", "Kabupaten", "Provinsi",
-            "Status Hidup", "Latitude", "Longitude"
+            "Status Keluarga", "Jumlah Jiwa (1 KK)", "Alamat", "Kecamatan",
+            "Kabupaten", "Provinsi", "Status Hidup", "Latitude", "Longitude"
         ]]
 
     raw_k = conn.execute("""
