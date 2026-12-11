@@ -286,19 +286,17 @@ def import_excel_to_db(file_source):
     return len(to_insert), len(to_update)
 
 
-@st.cache_resource
-def bootstrap_database():
-    """Menjalankan inisialisasi DB dan seed Excel tepat satu kali saat server boot."""
+def ensure_seeded():
+    """Memastikan database terinisialisasi dan memuat data Excel bawaan jika tabel masih kosong."""
     init_db()
     conn = get_conn()
     count = conn.execute("SELECT COUNT(*) FROM penduduk").fetchone()[0]
     conn.close()
     if count == 0 and os.path.exists(DEFAULT_EXCEL):
         import_excel_to_db(DEFAULT_EXCEL)
-    return True
 
 
-bootstrap_database()
+ensure_seeded()
 
 
 # ==========================================
@@ -389,7 +387,7 @@ def get_family_summary(conn, no_kk: str, exclude_nik: str = None) -> str:
 # STATE SESI PENGGUNA (DEFAULT: USER PUBLIK TANPA LOGIN)
 # ==========================================
 if "auth_user" not in st.session_state:
-    st.session_state.auth_user = None  # None = Warga / User Publik (Tanpa Login)
+    st.session_state.auth_user = None
 if "show_admin_login" not in st.session_state:
     st.session_state.show_admin_login = False
 
@@ -449,7 +447,6 @@ def build_map(role: str, selected_no_kk: str = None, show_kk=True, show_aset=Tru
         control=True,
     ).add_to(m)
 
-    # 1. Layer Rumah Kepala Keluarga
     if show_kk:
         fg_kk = folium.FeatureGroup(name="🏠 Rumah Kepala Keluarga", show=True)
         kk_rows = conn.execute("""
@@ -469,7 +466,6 @@ def build_map(role: str, selected_no_kk: str = None, show_kk=True, show_aset=Tru
             label_prefix = "⭐ RUMAH ANDA: " if is_own_house else "🏠 Rumah KK: "
 
             if role == "user":
-                # Warga hanya melihat info publik tanpa bocor NIK/No. KK
                 popup_html = f"""
                 <div style="width:225px">
                     <b>{label_prefix}{r['nama']}</b><br>
@@ -498,7 +494,6 @@ def build_map(role: str, selected_no_kk: str = None, show_kk=True, show_aset=Tru
             ).add_to(fg_kk)
         fg_kk.add_to(m)
 
-    # 2. Layer Aset Desa
     if show_aset:
         fg_aset = folium.FeatureGroup(name="🏛️ Aset & Fasilitas Desa", show=True)
         aset_rows = conn.execute("SELECT * FROM aset_desa").fetchall()
@@ -519,7 +514,6 @@ def build_map(role: str, selected_no_kk: str = None, show_kk=True, show_aset=Tru
             ).add_to(fg_aset)
         fg_aset.add_to(m)
 
-    # 3. Layer Lokasi Kuburan / Makam (KHUSUS Super Admin & Admin)
     if role in ("super_admin", "admin") and show_makam:
         fg_makam = folium.FeatureGroup(name="🪦 Lokasi Kuburan Warga Meninggal", show=True)
         makam_rows = conn.execute("""
@@ -580,7 +574,6 @@ def page_publik_warga():
     c2.metric("Rumah KK Terpetakan", f"{kk_terpetakan} Titik")
     c3.metric("Fasilitas & Aset Desa", f"{total_aset} Lokasi")
 
-    # Pemilih Rumah Warga Sendiri (Tanpa Login)
     pilihan_rumah = {"-- Tampilkan Semua Rumah Warga & Aset Desa --": None}
     for r in kk_list:
         status_titik = "📍 Ada Titik" if r["latitude"] is not None else "⏳ Belum Dipetakan"
@@ -591,7 +584,7 @@ def page_publik_warga():
         "🔍 Cari & Tandai Rumah Anda (Pilih Nama Kepala Keluarga):",
         list(pilihan_rumah.keys()),
     )
-    selected_kk = pilihan_rumah[selected_label]
+    selected_kk = pilihan_rumah.get(selected_label)
     selected_no_kk = selected_kk["no_kk"] if selected_kk else None
 
     show_kk = col_chk1.checkbox("🏠 Rumah Kepala Keluarga", value=True)
@@ -722,25 +715,32 @@ def page_data_penduduk():
             ORDER BY nama
         """).fetchall()
 
-        kk_options = {f"{r['nama']} (KK: {r['no_kk']}) — {'✅ Sudah ada titik' if r['latitude'] else '⚠️ Belum ada titik'}": dict(r) for r in kk_list}
-        selected_label = st.selectbox("Pilih Kepala Keluarga:", list(kk_options.keys()))
-        selected_kk = kk_options[selected_label]
+        if not kk_list:
+            st.warning("Belum ada data Kepala Keluarga di database. Silakan klik **Muat Data Awal** di tab **Import / Cetak Excel** atau tambahkan penduduk baru terlebih dahulu.")
+        else:
+            kk_options = {
+                f"{r['nama']} (KK: {r['no_kk']}) — {'✅ Sudah ada titik' if r['latitude'] is not None else '⚠️ Belum ada titik'}": dict(r)
+                for r in kk_list
+            }
+            selected_label = st.selectbox("Pilih Kepala Keluarga:", list(kk_options.keys()))
+            selected_kk = kk_options.get(selected_label)
 
-        with st.form("form_koordinat_kk"):
-            c1, c2 = st.columns(2)
-            lat_val = c1.number_input("Latitude Rumah", value=float(selected_kk["latitude"] or DEFAULT_LAT), format="%.6f")
-            lon_val = c2.number_input("Longitude Rumah", value=float(selected_kk["longitude"] or DEFAULT_LON), format="%.6f")
-            alamat_val = st.text_input("Alamat / Dusun", value=selected_kk["alamat"] or "MESJID YAMAN")
-            save_coord = st.form_submit_button("Simpan Koordinat Rumah KK", type="primary")
+            if selected_kk:
+                with st.form("form_koordinat_kk"):
+                    c1, c2 = st.columns(2)
+                    lat_val = c1.number_input("Latitude Rumah", value=float(selected_kk["latitude"] or DEFAULT_LAT), format="%.6f")
+                    lon_val = c2.number_input("Longitude Rumah", value=float(selected_kk["longitude"] or DEFAULT_LON), format="%.6f")
+                    alamat_val = st.text_input("Alamat / Dusun", value=selected_kk["alamat"] or "MESJID YAMAN")
+                    save_coord = st.form_submit_button("Simpan Koordinat Rumah KK", type="primary")
 
-            if save_coord:
-                conn.execute(
-                    "UPDATE penduduk SET latitude = ?, longitude = ?, alamat = ? WHERE no_kk = ?",
-                    (lat_val, lon_val, alamat_val, selected_kk["no_kk"]),
-                )
-                conn.commit()
-                st.success(f"Koordinat rumah untuk KK **{selected_kk['nama']}** berhasil diperbarui!")
-                st.rerun()
+                    if save_coord:
+                        conn.execute(
+                            "UPDATE penduduk SET latitude = ?, longitude = ?, alamat = ? WHERE no_kk = ?",
+                            (lat_val, lon_val, alamat_val, selected_kk["no_kk"]),
+                        )
+                        conn.commit()
+                        st.success(f"Koordinat rumah untuk KK **{selected_kk['nama']}** berhasil diperbarui!")
+                        st.rerun()
 
     with tab3:
         st.markdown("#### Tambah Anggota / Kepala Keluarga Baru")
@@ -778,10 +778,19 @@ def page_data_penduduk():
                         ))
                         conn.commit()
                         st.success(f"Data **{nama_baru.upper()}** berhasil ditambahkan.")
+                        st.rerun()
                     except sqlite3.IntegrityError:
                         st.error("NIK sudah terdaftar di dalam database.")
 
     with tab4:
+        st.markdown("#### Sinkronisasi Data Bawaan Gampong Mesjid Yaman")
+        if os.path.exists(DEFAULT_EXCEL):
+            if st.button("🔄 Muat / Sinkronkan Data Awal dari data_warga_mesjidyaman.xlsx"):
+                ins, upd = import_excel_to_db(DEFAULT_EXCEL)
+                st.success(f"Sinkronisasi berhasil: **{ins}** data baru ditambahkan, **{upd}** data diperbarui.")
+                st.rerun()
+
+        st.divider()
         st.markdown("#### Cetak / Export Data Penduduk ke Format Excel (.xlsx)")
         df_export = pd.read_sql_query("""
             SELECT no_kk AS 'Nomor KK', nik AS 'NIK', nama AS 'Nama Lengkap',
@@ -816,11 +825,12 @@ def page_data_penduduk():
         )
 
         st.divider()
-        st.markdown("#### Upload File Excel Data Warga")
+        st.markdown("#### Upload File Excel Data Warga Baru")
         uploaded = st.file_uploader("Pilih file Excel (.xlsx)", type=["xlsx"])
         if uploaded and st.button("Proses Import Excel"):
             ins, upd = import_excel_to_db(uploaded)
             st.success(f"Import selesai: **{ins}** data baru ditambahkan, **{upd}** data diperbarui.")
+            st.rerun()
 
     conn.close()
 
@@ -847,7 +857,7 @@ def page_data_kematian(user):
             pilihan_warga[f"{w['nama']} (NIK: {w['nik']} | {w['status_keluarga']})"] = dict(w)
 
         selected_warga_label = st.selectbox("Pilih Penduduk Terdaftar:", list(pilihan_warga.keys()))
-        selected_warga = pilihan_warga[selected_warga_label]
+        selected_warga = pilihan_warga.get(selected_warga_label)
 
         default_dob = date(1960, 1, 1)
         default_keluarga = ""
@@ -1269,7 +1279,6 @@ def page_manajemen_admin():
 auth_user = st.session_state.auth_user
 
 if auth_user is None:
-    # Mode Warga / User Publik (Langsung tampil tanpa login)
     with st.sidebar:
         st.markdown("### 🕌 SIG Gampong Mesjid Yaman")
         st.write("**Status:** 👤 Warga / Pengunjung Publik")
@@ -1290,7 +1299,6 @@ if auth_user is None:
         page_publik_warga()
 
 else:
-    # Mode Terautentikasi (Admin atau Super Admin)
     role = auth_user["role"]
 
     with st.sidebar:
