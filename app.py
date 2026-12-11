@@ -2,6 +2,7 @@ import os
 import io
 import sqlite3
 import hashlib
+import tempfile
 from datetime import date, datetime
 import pandas as pd
 import streamlit as st
@@ -19,15 +20,33 @@ st.set_page_config(
     layout="wide",
 )
 
-DB_PATH = "gampong_mesjid_yaman.db"
-DEFAULT_EXCEL = "data_warga_mesjidyaman.xlsx"
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_EXCEL = os.path.join(BASE_DIR, "data_warga_mesjidyaman.xlsx")
+
+
+def resolve_db_path() -> str:
+    """Memilih lokasi penyimpanan SQLite yang dapat ditulis (kompatibel lokal & Streamlit Cloud)."""
+    local_db = os.path.join(BASE_DIR, "gampong_mesjid_yaman.db")
+    try:
+        test_conn = sqlite3.connect(local_db, timeout=10)
+        test_conn.execute("CREATE TABLE IF NOT EXISTS _write_test (id INTEGER)")
+        test_conn.execute("DROP TABLE _write_test")
+        test_conn.commit()
+        test_conn.close()
+        return local_db
+    except Exception:
+        return os.path.join(tempfile.gettempdir(), "gampong_mesjid_yaman.db")
+
+
+DB_PATH = resolve_db_path()
 DEFAULT_LAT = 5.281141
 DEFAULT_LON = 95.978497
 
 
 def get_conn():
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn = sqlite3.connect(DB_PATH, timeout=30, check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 30000")
     return conn
 
 
@@ -43,7 +62,7 @@ def parse_nik_dob(nik: str):
             dd = int(digits[6:8])
             mm = int(digits[8:10])
             yy = int(digits[10:12])
-            if dd > 40:  # Perempuan (+40 pada tanggal di NIK)
+            if dd > 40:
                 dd -= 40
             current_yy = datetime.now().year % 100
             year = 2000 + yy if yy <= current_yy else 1900 + yy
@@ -55,7 +74,6 @@ def parse_nik_dob(nik: str):
 
 
 def format_tgl_indo(tgl_str: str) -> str:
-    """Memformat YYYY-MM-DD menjadi DD-MM-YYYY."""
     if not tgl_str:
         return "-"
     try:
@@ -66,7 +84,6 @@ def format_tgl_indo(tgl_str: str) -> str:
 
 
 def get_tahun(tgl_str: str) -> str:
-    """Mengambil tahun (YYYY) dari string tanggal."""
     if not tgl_str:
         return "-"
     s = str(tgl_str).strip()
@@ -90,7 +107,6 @@ def init_db():
     conn = get_conn()
     cur = conn.cursor()
 
-    # Tabel Pengguna (Super Admin, Admin, User/Warga)
     cur.execute("""
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -104,7 +120,6 @@ def init_db():
         )
     """)
 
-    # Tabel Penduduk
     cur.execute("""
         CREATE TABLE IF NOT EXISTS penduduk (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -123,7 +138,6 @@ def init_db():
         )
     """)
 
-    # Tabel Data Kematian + Lokasi Kuburan
     cur.execute("""
         CREATE TABLE IF NOT EXISTS kematian (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -147,14 +161,12 @@ def init_db():
         )
     """)
 
-    # Migrasi kolom aman jika database lama sudah ada
     ensure_column(cur, "penduduk", "tanggal_lahir", "TEXT")
     ensure_column(cur, "kematian", "tanggal_lahir", "TEXT")
     ensure_column(cur, "kematian", "tahun_lahir", "TEXT")
     ensure_column(cur, "kematian", "keluarga_almarhum", "TEXT")
     ensure_column(cur, "kematian", "tahun_meninggal", "TEXT")
 
-    # Tabel Aset & Fasilitas Desa
     cur.execute("""
         CREATE TABLE IF NOT EXISTS aset_desa (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -166,7 +178,6 @@ def init_db():
         )
     """)
 
-    # Seed akun bawaan jika belum ada
     cur.execute("SELECT COUNT(*) FROM users")
     if cur.fetchone()[0] == 0:
         default_users = [
@@ -175,11 +186,10 @@ def init_db():
             ("warga", hash_pw("warga123"), "HABIBI (Contoh Warga)", "user", "3216062507880003", "1107130702230001"),
         ]
         cur.executemany(
-            "INSERT INTO users (username, password_hash, nama_lengkap, role, nik, no_kk) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT OR IGNORE INTO users (username, password_hash, nama_lengkap, role, nik, no_kk) VALUES (?, ?, ?, ?, ?, ?)",
             default_users,
         )
 
-    # Seed aset desa default sekitar koordinat Mesjid Yaman jika kosong
     cur.execute("SELECT COUNT(*) FROM aset_desa")
     if cur.fetchone()[0] == 0:
         default_aset = [
@@ -198,7 +208,7 @@ def init_db():
 
 
 def import_excel_to_db(file_source):
-    """Membaca file Excel format Gampong Mesjid Yaman dan menyinkronkan ke SQLite."""
+    """Membaca file Excel dan menyinkronkan ke SQLite dalam satu transaksi batch."""
     df_raw = pd.read_excel(file_source, sheet_name=0, header=5)
     if len(df_raw) > 0 and str(df_raw.iloc[0]["NAMA"]).strip() == "2":
         df_clean = df_raw.iloc[1:].copy()
@@ -223,7 +233,20 @@ def import_excel_to_db(file_source):
 
     conn = get_conn()
     cur = conn.cursor()
-    inserted, updated = 0, 0
+
+    existing_map = {
+        row["nik"]: (row["latitude"], row["longitude"])
+        for row in cur.execute("SELECT nik, latitude, longitude FROM penduduk").fetchall()
+    }
+    existing_users = {
+        row["username"]
+        for row in cur.execute("SELECT username FROM users").fetchall()
+    }
+
+    to_insert = []
+    to_update = []
+    new_kk_users = []
+    default_warga_pw = hash_pw("123456")
 
     for _, row in df_clean.iterrows():
         nik = row["NIK"]
@@ -239,42 +262,66 @@ def import_excel_to_db(file_source):
         lat = float(row["latitude"]) if "latitude" in row and pd.notna(row["latitude"]) else None
         lon = float(row["longitude"]) if "longitude" in row and pd.notna(row["longitude"]) else None
 
-        cur.execute("SELECT id, latitude, longitude FROM penduduk WHERE nik = ?", (nik,))
-        existing = cur.fetchone()
-        if existing:
-            new_lat = lat if lat is not None else existing["latitude"]
-            new_lon = lon if lon is not None else existing["longitude"]
-            cur.execute("""
-                UPDATE penduduk
-                SET no_kk=?, nama=?, tanggal_lahir=?, status_keluarga=?, alamat=?, kecamatan=?, kabupaten=?, provinsi=?, latitude=?, longitude=?
-                WHERE nik=?
-            """, (no_kk, nama, tgl_lahir, status, alamat, kec, kab, prov, new_lat, new_lon, nik))
-            updated += 1
+        if nik in existing_map:
+            old_lat, old_lon = existing_map[nik]
+            new_lat = lat if lat is not None else old_lat
+            new_lon = lon if lon is not None else old_lon
+            to_update.append((no_kk, nama, tgl_lahir, status, alamat, kec, kab, prov, new_lat, new_lon, nik))
         else:
-            cur.execute("""
-                INSERT INTO penduduk (nik, no_kk, nama, tanggal_lahir, status_keluarga, alamat, kecamatan, kabupaten, provinsi, status_hidup, latitude, longitude)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Hidup', ?, ?)
-            """, (nik, no_kk, nama, tgl_lahir, status, alamat, kec, kab, prov, lat, lon))
-            inserted += 1
+            to_insert.append((nik, no_kk, nama, tgl_lahir, status, alamat, kec, kab, prov, lat, lon))
+            existing_map[nik] = (lat, lon)
 
-        if status == "Kepala Keluarga":
-            cur.execute("SELECT id FROM users WHERE username = ?", (nik,))
-            if not cur.fetchone():
-                cur.execute("""
-                    INSERT INTO users (username, password_hash, nama_lengkap, role, nik, no_kk)
-                    VALUES (?, ?, ?, 'user', ?, ?)
-                """, (nik, hash_pw("123456"), nama, nik, no_kk))
+        if status == "Kepala Keluarga" and nik not in existing_users:
+            new_kk_users.append((nik, default_warga_pw, nama, nik, no_kk))
+            existing_users.add(nik)
+
+    if to_insert:
+        cur.executemany("""
+            INSERT OR IGNORE INTO penduduk (
+                nik, no_kk, nama, tanggal_lahir, status_keluarga,
+                alamat, kecamatan, kabupaten, provinsi, status_hidup, latitude, longitude
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Hidup', ?, ?)
+        """, to_insert)
+
+    if to_update:
+        cur.executemany("""
+            UPDATE penduduk
+            SET no_kk=?, nama=?, tanggal_lahir=?, status_keluarga=?,
+                alamat=?, kecamatan=?, kabupaten=?, provinsi=?, latitude=?, longitude=?
+            WHERE nik=?
+        """, to_update)
+
+    if new_kk_users:
+        cur.executemany("""
+            INSERT OR IGNORE INTO users (username, password_hash, nama_lengkap, role, nik, no_kk)
+            VALUES (?, ?, ?, 'user', ?, ?)
+        """, new_kk_users)
 
     conn.commit()
     conn.close()
-    return inserted, updated
+    return len(to_insert), len(to_update)
+
+
+@st.cache_resource
+def bootstrap_database():
+    """Menjalankan inisialisasi DB dan seed Excel tepat satu kali saat server boot."""
+    init_db()
+    conn = get_conn()
+    count = conn.execute("SELECT COUNT(*) FROM penduduk").fetchone()[0]
+    conn.close()
+    if count == 0 and os.path.exists(DEFAULT_EXCEL):
+        import_excel_to_db(DEFAULT_EXCEL)
+    return True
+
+
+bootstrap_database()
 
 
 # ==========================================
 # FUNGSI EXPORT EXCEL TERFORMAT (.XLSX)
 # ==========================================
 def generate_excel_bytes(sheets_dict: dict, title_banner: str) -> bytes:
-    """Membuat file Excel (.xlsx) rapi dengan kop judul, header tebal, border, dan auto-width."""
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
         for sheet_name, df in sheets_dict.items():
@@ -285,7 +332,6 @@ def generate_excel_bytes(sheets_dict: dict, title_banner: str) -> bytes:
             num_cols = max(len(df.columns), 1)
             end_col_letter = get_column_letter(num_cols)
 
-            # Kop Judul Dokumen
             ws.merge_cells(f"A1:{end_col_letter}1")
             ws["A1"] = f"{title_banner} — {sheet_name.upper()}"
             ws["A1"].font = Font(name="Calibri", size=13, bold=True, color="1B365D")
@@ -295,7 +341,6 @@ def generate_excel_bytes(sheets_dict: dict, title_banner: str) -> bytes:
             ws["A2"] = f"Gampong Mesjid Yaman, Kec. Mutiara, Kab. Pidie | Dicetak pada: {datetime.now().strftime('%d-%m-%Y %H:%M WIB')}"
             ws["A2"].font = Font(name="Calibri", size=10, italic=True, color="4A5568")
 
-            # Styling Header Tabel (Baris 4)
             header_fill = PatternFill(start_color="1B365D", end_color="1B365D", fill_type="solid")
             header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
             zebra_fill = PatternFill(start_color="F7FAFC", end_color="F7FAFC", fill_type="solid")
@@ -312,7 +357,6 @@ def generate_excel_bytes(sheets_dict: dict, title_banner: str) -> bytes:
                 cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
                 cell.border = cell_border
 
-            # Styling Isi Data & Auto Column Width
             for row_idx in range(5, 5 + len(df)):
                 ws.row_dimensions[row_idx].height = 20
                 for col_idx in range(1, num_cols + 1):
@@ -337,7 +381,6 @@ def generate_excel_bytes(sheets_dict: dict, title_banner: str) -> bytes:
 
 
 def get_family_summary(conn, no_kk: str, exclude_nik: str = None) -> str:
-    """Menyusun daftar anggota keluarga dalam 1 KK sebagai keterangan keluarga almarhum."""
     if not no_kk:
         return "-"
     rows = conn.execute("""
@@ -357,16 +400,6 @@ def get_family_summary(conn, no_kk: str, exclude_nik: str = None) -> str:
             continue
         anggota.append(f"{r['nama']} ({r['status_keluarga']})")
     return "; ".join(anggota) if anggota else "-"
-
-
-# ==========================================
-# INISIALISASI AWAL & AUTO-LOAD EXCEL
-# ==========================================
-init_db()
-conn_init = get_conn()
-if conn_init.execute("SELECT COUNT(*) FROM penduduk").fetchone()[0] == 0 and os.path.exists(DEFAULT_EXCEL):
-    import_excel_to_db(DEFAULT_EXCEL)
-conn_init.close()
 
 
 # ==========================================
@@ -426,7 +459,6 @@ def build_map(role: str, user_no_kk: str = None, show_kk=True, show_aset=True, s
         control=True,
     ).add_to(m)
 
-    # 1. Layer Rumah Kepala Keluarga
     if show_kk:
         fg_kk = folium.FeatureGroup(name="🏠 Rumah Kepala Keluarga", show=True)
         kk_rows = conn.execute("""
@@ -474,7 +506,6 @@ def build_map(role: str, user_no_kk: str = None, show_kk=True, show_aset=True, s
             ).add_to(fg_kk)
         fg_kk.add_to(m)
 
-    # 2. Layer Aset Desa
     if show_aset:
         fg_aset = folium.FeatureGroup(name="🏛️ Aset & Fasilitas Desa", show=True)
         aset_rows = conn.execute("SELECT * FROM aset_desa").fetchall()
@@ -495,7 +526,6 @@ def build_map(role: str, user_no_kk: str = None, show_kk=True, show_aset=True, s
             ).add_to(fg_aset)
         fg_aset.add_to(m)
 
-    # 3. Layer Lokasi Kuburan / Makam (KHUSUS Super Admin & Admin)
     if role in ("super_admin", "admin") and show_makam:
         fg_makam = folium.FeatureGroup(name="🪦 Lokasi Kuburan Warga Meninggal", show=True)
         makam_rows = conn.execute("""
@@ -725,7 +755,6 @@ def page_data_penduduk():
             df_export.insert(0, "No", range(1, len(df_export) + 1))
             df_export["Tahun Lahir"] = df_export["Tanggal Lahir"].apply(get_tahun)
             df_export["Tanggal Lahir"] = df_export["Tanggal Lahir"].apply(format_tgl_indo)
-            # Susun ulang kolom agar Tahun Lahir tepat setelah Tanggal Lahir
             cols = [
                 "No", "Nomor KK", "NIK", "Nama Lengkap", "Tanggal Lahir", "Tahun Lahir",
                 "Status Keluarga", "Alamat", "Kecamatan", "Kabupaten", "Provinsi",
@@ -779,7 +808,6 @@ def page_data_kematian(user):
         selected_warga_label = st.selectbox("Pilih Penduduk Terdaftar:", list(pilihan_warga.keys()))
         selected_warga = pilihan_warga[selected_warga_label]
 
-        # Otomatis siapkan tanggal lahir & keluarga almarhum jika warga terpilih dari database
         default_dob = date(1960, 1, 1)
         default_keluarga = ""
         if selected_warga:
@@ -810,7 +838,6 @@ def page_data_kematian(user):
             tahun_lahir_alm = c2.text_input(
                 "Tahun Lahir Almarhum*",
                 value=str(tgl_lahir_alm.year),
-                help="Otomatis mengikuti Tahun dari Tanggal Lahir (dapat disesuaikan jika perlu).",
             )
 
             no_kk_alm = c1.text_input("Nomor KK", value=selected_warga["no_kk"] if selected_warga else "")
@@ -819,7 +846,6 @@ def page_data_kematian(user):
             tahun_meninggal = c1.text_input(
                 "Tahun Meninggal*",
                 value=str(tgl_meninggal.year),
-                help="Otomatis mengikuti Tahun dari Tanggal Meninggal.",
             )
             penyebab = c2.text_input("Penyebab Kematian / Keterangan", value="Sakit / Usia")
 
@@ -921,7 +947,6 @@ def page_data_kematian(user):
 
         st.dataframe(df_k, use_container_width=True, hide_index=True)
 
-        # Tombol Cetak / Download Excel khusus Admin & Super Admin
         df_k_excel = df_k.drop(columns=["ID"], errors="ignore")
         excel_kematian = generate_excel_bytes(
             {"Data Kematian & Makam": df_k_excel},
@@ -1019,7 +1044,6 @@ def page_cetak_laporan_excel():
 
     conn = get_conn()
 
-    # 1. Data Penduduk
     df_penduduk = pd.read_sql_query("""
         SELECT no_kk AS 'Nomor KK', nik AS 'NIK', nama AS 'Nama Lengkap',
                tanggal_lahir AS 'Tanggal Lahir', status_keluarga AS 'Status Keluarga',
@@ -1039,7 +1063,6 @@ def page_cetak_laporan_excel():
             "Status Hidup", "Latitude", "Longitude"
         ]]
 
-    # 2. Data Kematian
     raw_k = conn.execute("""
         SELECT nama, nik, tanggal_lahir, tahun_lahir, no_kk, keluarga_almarhum,
                tanggal_meninggal, tahun_meninggal, penyebab, nama_tpu, blok_makam,
@@ -1074,7 +1097,6 @@ def page_cetak_laporan_excel():
             "Penyebab", "Lokasi TPU", "Blok Makam", "Patokan Nisan", "Latitude", "Longitude"
         ])
 
-    # 3. Data Aset Desa
     df_aset = pd.read_sql_query("""
         SELECT nama_aset AS 'Nama Aset', kategori AS 'Kategori', deskripsi AS 'Keterangan',
                latitude AS 'Latitude', longitude AS 'Longitude'
