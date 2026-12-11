@@ -178,12 +178,11 @@ def init_db():
         )
     """)
 
-    cur.execute("SELECT COUNT(*) FROM users")
+    cur.execute("SELECT COUNT(*) FROM users WHERE role IN ('super_admin', 'admin')")
     if cur.fetchone()[0] == 0:
         default_users = [
             ("superadmin", hash_pw("super123"), "Keuchik / Super Admin", "super_admin", None, None),
             ("admin", hash_pw("admin123"), "Operator Gampong", "admin", None, None),
-            ("warga", hash_pw("warga123"), "HABIBI (Contoh Warga)", "user", "3216062507880003", "1107130702230001"),
         ]
         cur.executemany(
             "INSERT OR IGNORE INTO users (username, password_hash, nama_lengkap, role, nik, no_kk) VALUES (?, ?, ?, ?, ?, ?)",
@@ -238,15 +237,9 @@ def import_excel_to_db(file_source):
         row["nik"]: (row["latitude"], row["longitude"])
         for row in cur.execute("SELECT nik, latitude, longitude FROM penduduk").fetchall()
     }
-    existing_users = {
-        row["username"]
-        for row in cur.execute("SELECT username FROM users").fetchall()
-    }
 
     to_insert = []
     to_update = []
-    new_kk_users = []
-    default_warga_pw = hash_pw("123456")
 
     for _, row in df_clean.iterrows():
         nik = row["NIK"]
@@ -271,10 +264,6 @@ def import_excel_to_db(file_source):
             to_insert.append((nik, no_kk, nama, tgl_lahir, status, alamat, kec, kab, prov, lat, lon))
             existing_map[nik] = (lat, lon)
 
-        if status == "Kepala Keluarga" and nik not in existing_users:
-            new_kk_users.append((nik, default_warga_pw, nama, nik, no_kk))
-            existing_users.add(nik)
-
     if to_insert:
         cur.executemany("""
             INSERT OR IGNORE INTO penduduk (
@@ -291,12 +280,6 @@ def import_excel_to_db(file_source):
                 alamat=?, kecamatan=?, kabupaten=?, provinsi=?, latitude=?, longitude=?
             WHERE nik=?
         """, to_update)
-
-    if new_kk_users:
-        cur.executemany("""
-            INSERT OR IGNORE INTO users (username, password_hash, nama_lengkap, role, nik, no_kk)
-            VALUES (?, ?, ?, 'user', ?, ?)
-        """, new_kk_users)
 
     conn.commit()
     conn.close()
@@ -403,51 +386,58 @@ def get_family_summary(conn, no_kk: str, exclude_nik: str = None) -> str:
 
 
 # ==========================================
-# SISTEM AUTENTIKASI
+# STATE SESI PENGGUNA (DEFAULT: USER PUBLIK TANPA LOGIN)
 # ==========================================
-if "user" not in st.session_state:
-    st.session_state.user = None
+if "auth_user" not in st.session_state:
+    st.session_state.auth_user = None  # None = Warga / User Publik (Tanpa Login)
+if "show_admin_login" not in st.session_state:
+    st.session_state.show_admin_login = False
 
 
-def login_page():
-    st.markdown("## 🕌 Sistem Informasi Geografis (SIG) Kependudukan & Aset Gampong")
-    st.caption("Gampong Mesjid Yaman, Kec. Mutiara, Kab. Pidie, Aceh")
+def render_admin_login_form():
+    st.markdown("## 🔐 Login Perangkat Gampong (Admin & Super Admin)")
+    st.caption("Halaman khusus Keuchik (Super Admin) dan Operator Gampong (Admin). Warga umum tidak perlu login.")
 
     col1, col2 = st.columns([1.1, 1])
     with col1:
-        with st.form("login_form"):
-            st.subheader("Masuk ke Sistem")
-            username = st.text_input("Username / NIK Kepala Keluarga")
+        with st.form("admin_login_form"):
+            username = st.text_input("Username")
             password = st.text_input("Password", type="password")
-            submitted = st.form_submit_button("Login", use_container_width=True, type="primary")
+            c_btn1, c_btn2 = st.columns(2)
+            submitted = c_btn1.form_submit_button("Masuk", use_container_width=True, type="primary")
+            cancel = c_btn2.form_submit_button("Kembali ke Peta Warga", use_container_width=True)
+
+            if cancel:
+                st.session_state.show_admin_login = False
+                st.rerun()
 
             if submitted:
                 conn = get_conn()
                 user = conn.execute(
-                    "SELECT * FROM users WHERE username = ? AND password_hash = ? AND is_active = 1",
+                    "SELECT * FROM users WHERE username = ? AND password_hash = ? AND is_active = 1 AND role IN ('super_admin', 'admin')",
                     (username.strip(), hash_pw(password)),
                 ).fetchone()
                 conn.close()
                 if user:
-                    st.session_state.user = dict(user)
+                    st.session_state.auth_user = dict(user)
+                    st.session_state.show_admin_login = False
                     st.rerun()
                 else:
-                    st.error("Username/NIK atau password salah, atau akun dinonaktifkan.")
+                    st.error("Username atau password Admin / Super Admin salah.")
 
     with col2:
         st.info(
-            "**Panduan Akun Bawaan:**\n"
-            "- **Super Admin:** `superadmin` / `super123` (Akses penuh + Cetak Excel)\n"
-            "- **Admin:** `admin` / `admin123` (Kelola Data, Peta + Cetak Excel)\n"
-            "- **User (Contoh Warga - Habibi):** `warga` / `warga123`\n"
-            "- **Semua Kepala Keluarga (205 KK):** Login menggunakan **NIK** dan password default `123456`."
+            "**Akun Default Perangkat Gampong:**\n"
+            "- **Super Admin:** `superadmin` / `super123`\n"
+            "- **Admin:** `admin` / `admin123`\n\n"
+            "*Warga (User) tidak memerlukan akun maupun password untuk mengakses peta lokasi rumah dan aset desa.*"
         )
 
 
 # ==========================================
 # FUNGSI PEMBUATAN PETA INTERAKTIF
 # ==========================================
-def build_map(role: str, user_no_kk: str = None, show_kk=True, show_aset=True, show_makam=True):
+def build_map(role: str, selected_no_kk: str = None, show_kk=True, show_aset=True, show_makam=True):
     conn = get_conn()
     m = folium.Map(location=[DEFAULT_LAT, DEFAULT_LON], zoom_start=16, tiles="OpenStreetMap")
 
@@ -459,6 +449,7 @@ def build_map(role: str, user_no_kk: str = None, show_kk=True, show_aset=True, s
         control=True,
     ).add_to(m)
 
+    # 1. Layer Rumah Kepala Keluarga
     if show_kk:
         fg_kk = folium.FeatureGroup(name="🏠 Rumah Kepala Keluarga", show=True)
         kk_rows = conn.execute("""
@@ -472,14 +463,15 @@ def build_map(role: str, user_no_kk: str = None, show_kk=True, show_aset=True, s
         """).fetchall()
 
         for r in kk_rows:
-            is_own_house = (role == "user" and user_no_kk and r["no_kk"] == user_no_kk)
+            is_own_house = (role == "user" and selected_no_kk and r["no_kk"] == selected_no_kk)
             color = "orange" if is_own_house else "blue"
             icon_name = "star" if is_own_house else "home"
             label_prefix = "⭐ RUMAH ANDA: " if is_own_house else "🏠 Rumah KK: "
 
-            if role == "user" and not is_own_house:
+            if role == "user":
+                # Warga hanya melihat info publik tanpa bocor NIK/No. KK
                 popup_html = f"""
-                <div style="width:220px">
+                <div style="width:225px">
                     <b>{label_prefix}{r['nama']}</b><br>
                     Alamat: {r['alamat']}<br>
                     Jumlah Anggota: {r['jml_jiwa']} Jiwa<br>
@@ -488,7 +480,7 @@ def build_map(role: str, user_no_kk: str = None, show_kk=True, show_aset=True, s
                 """
             else:
                 popup_html = f"""
-                <div style="width:240px">
+                <div style="width:245px">
                     <b>{label_prefix}{r['nama']}</b><br>
                     No. KK: {r['no_kk']}<br>
                     NIK KK: {r['nik']}<br>
@@ -506,6 +498,7 @@ def build_map(role: str, user_no_kk: str = None, show_kk=True, show_aset=True, s
             ).add_to(fg_kk)
         fg_kk.add_to(m)
 
+    # 2. Layer Aset Desa
     if show_aset:
         fg_aset = folium.FeatureGroup(name="🏛️ Aset & Fasilitas Desa", show=True)
         aset_rows = conn.execute("SELECT * FROM aset_desa").fetchall()
@@ -526,6 +519,7 @@ def build_map(role: str, user_no_kk: str = None, show_kk=True, show_aset=True, s
             ).add_to(fg_aset)
         fg_aset.add_to(m)
 
+    # 3. Layer Lokasi Kuburan / Makam (KHUSUS Super Admin & Admin)
     if role in ("super_admin", "admin") and show_makam:
         fg_makam = folium.FeatureGroup(name="🪦 Lokasi Kuburan Warga Meninggal", show=True)
         makam_rows = conn.execute("""
@@ -562,9 +556,96 @@ def build_map(role: str, user_no_kk: str = None, show_kk=True, show_aset=True, s
 
 
 # ==========================================
-# HALAMAN DASHBOARD & PETA (SEMUA ROLE)
+# HALAMAN UTAMA WARGA (PUBLIK TANPA LOGIN)
 # ==========================================
-def page_peta_dan_ringkasan(user):
+def page_publik_warga():
+    conn = get_conn()
+    total_kk = conn.execute("SELECT COUNT(*) FROM penduduk WHERE status_keluarga='Kepala Keluarga' AND status_hidup='Hidup'").fetchone()[0]
+    kk_terpetakan = conn.execute("SELECT COUNT(*) FROM penduduk WHERE status_keluarga='Kepala Keluarga' AND status_hidup='Hidup' AND latitude IS NOT NULL").fetchone()[0]
+    total_aset = conn.execute("SELECT COUNT(*) FROM aset_desa").fetchone()[0]
+
+    kk_list = conn.execute("""
+        SELECT no_kk, nama, alamat, latitude, longitude
+        FROM penduduk
+        WHERE status_keluarga='Kepala Keluarga' AND status_hidup='Hidup'
+        ORDER BY nama
+    """).fetchall()
+    conn.close()
+
+    st.markdown("## 🕌 Peta Geografis Rumah Warga & Aset Gampong Mesjid Yaman")
+    st.caption("Kecamatan Mutiara, Kabupaten Pidie, Aceh — Akses Terbuka Masyarakat (Tanpa Login)")
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Total Kepala Keluarga", f"{total_kk} KK")
+    c2.metric("Rumah KK Terpetakan", f"{kk_terpetakan} Titik")
+    c3.metric("Fasilitas & Aset Desa", f"{total_aset} Lokasi")
+
+    # Pemilih Rumah Warga Sendiri (Tanpa Login)
+    pilihan_rumah = {"-- Tampilkan Semua Rumah Warga & Aset Desa --": None}
+    for r in kk_list:
+        status_titik = "📍 Ada Titik" if r["latitude"] is not None else "⏳ Belum Dipetakan"
+        pilihan_rumah[f"{r['nama']} — {r['alamat']} ({status_titik})"] = dict(r)
+
+    col_sel, col_chk1, col_chk2 = st.columns([2.2, 1, 1])
+    selected_label = col_sel.selectbox(
+        "🔍 Cari & Tandai Rumah Anda (Pilih Nama Kepala Keluarga):",
+        list(pilihan_rumah.keys()),
+    )
+    selected_kk = pilihan_rumah[selected_label]
+    selected_no_kk = selected_kk["no_kk"] if selected_kk else None
+
+    show_kk = col_chk1.checkbox("🏠 Rumah Kepala Keluarga", value=True)
+    show_aset = col_chk2.checkbox("🏛️ Aset & Fasilitas Desa", value=True)
+
+    if selected_kk and selected_kk["latitude"] is None:
+        st.warning(f"Titik koordinat GPS rumah **{selected_kk['nama']}** belum diinput oleh Admin Gampong.")
+
+    m = build_map(role="user", selected_no_kk=selected_no_kk, show_kk=show_kk, show_aset=show_aset, show_makam=False)
+    st_folium(m, width=None, height=560, returned_objects=[])
+
+    conn = get_conn()
+    if selected_kk:
+        st.markdown(f"### 🏠 Informasi Keluarga & Titik Rumah: **{selected_kk['nama']}**")
+        my_fam = pd.read_sql_query(
+            """
+            SELECT nama AS 'Nama Anggota Keluarga',
+                   status_keluarga AS 'Status Hubungan',
+                   alamat AS 'Alamat',
+                   latitude AS 'Latitude',
+                   longitude AS 'Longitude'
+            FROM penduduk
+            WHERE no_kk = ? AND status_hidup = 'Hidup'
+            ORDER BY CASE status_keluarga
+                WHEN 'Kepala Keluarga' THEN 1
+                WHEN 'Istri' THEN 2
+                WHEN 'Anak' THEN 3
+                ELSE 4 END
+            """,
+            conn,
+            params=(selected_no_kk,),
+        )
+        st.dataframe(my_fam, use_container_width=True, hide_index=True)
+
+    st.markdown("### 🏛️ Daftar Lokasi Aset & Fasilitas Gampong")
+    df_aset = pd.read_sql_query(
+        """
+        SELECT nama_aset AS 'Nama Aset / Fasilitas',
+               kategori AS 'Kategori',
+               deskripsi AS 'Keterangan',
+               latitude AS 'Latitude',
+               longitude AS 'Longitude'
+        FROM aset_desa
+        """,
+        conn,
+    )
+    st.dataframe(df_aset, use_container_width=True, hide_index=True)
+    conn.close()
+
+
+# ==========================================
+# HALAMAN DASHBOARD & PETA (ADMIN & SUPER ADMIN)
+# ==========================================
+def page_peta_admin(user):
     role = user["role"]
     conn = get_conn()
 
@@ -575,62 +656,27 @@ def page_peta_dan_ringkasan(user):
     total_meninggal = conn.execute("SELECT COUNT(*) FROM kematian").fetchone()[0]
     conn.close()
 
-    if role == "user":
-        st.subheader(f"Selamat Datang, {user['nama_lengkap']}")
-        st.caption("Anda login sebagai **Warga (User)**. Peta menampilkan titik rumah Anda (oranye), rumah warga lain (biru), serta aset gampong (hijau).")
+    st.subheader("🗺️ Peta Geografis Terintegrasi Gampong Mesjid Yaman")
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric("Penduduk Hidup", f"{total_penduduk} Jiwa")
+    c2.metric("Kepala Keluarga", f"{total_kk} KK")
+    c3.metric("Rumah KK Terpetakan", f"{kk_terpetakan} Titik")
+    c4.metric("Data Kematian", f"{total_meninggal} Jiwa")
+    c5.metric("Aset Desa", f"{total_aset} Lokasi")
 
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Total Kepala Keluarga", f"{total_kk} KK")
-        c2.metric("Rumah KK Terpetakan", f"{kk_terpetakan} Titik")
-        c3.metric("Fasilitas & Aset Desa", f"{total_aset} Lokasi")
+    col_f1, col_f2, col_f3 = st.columns(3)
+    show_kk = col_f1.checkbox("🏠 Rumah Kepala Keluarga (Biru)", value=True)
+    show_aset = col_f2.checkbox("🏛️ Aset Desa (Hijau)", value=True)
+    show_makam = col_f3.checkbox("🪦 Lokasi Kuburan (Merah Tua)", value=True)
 
-        col_f1, col_f2 = st.columns(2)
-        show_kk = col_f1.checkbox("Tampilkan Rumah Kepala Keluarga (Rumah Saya & Warga)", value=True)
-        show_aset = col_f2.checkbox("Tampilkan Aset Desa (Kantor Desa, Meunasah, Kantor PKK, dll.)", value=True)
+    st.info("💡 **Tips:** Klik titik mana saja pada peta di bawah ini untuk menyalin koordinat Latitude & Longitude secara otomatis.")
+    m = build_map(role=role, show_kk=show_kk, show_aset=show_aset, show_makam=show_makam)
+    map_data = st_folium(m, width=None, height=560)
 
-        m = build_map(role="user", user_no_kk=user.get("no_kk"), show_kk=show_kk, show_aset=show_aset, show_makam=False)
-        st_folium(m, width=None, height=560, returned_objects=[])
-
-        conn = get_conn()
-        if user.get("no_kk"):
-            st.markdown("### 🏠 Informasi Keluarga & Titik Rumah Anda")
-            my_fam = pd.read_sql_query(
-                "SELECT nama AS Nama, status_keluarga AS Status, alamat AS Alamat, latitude AS Latitude, longitude AS Longitude FROM penduduk WHERE no_kk = ? AND status_hidup='Hidup'",
-                conn,
-                params=(user["no_kk"],),
-            )
-            st.dataframe(my_fam, use_container_width=True, hide_index=True)
-
-        st.markdown("### 🏛️ Daftar Aset & Fasilitas Gampong")
-        df_aset = pd.read_sql_query(
-            "SELECT nama_aset AS 'Nama Aset', kategori AS 'Kategori', deskripsi AS 'Keterangan', latitude AS 'Latitude', longitude AS 'Longitude' FROM aset_desa",
-            conn,
-        )
-        st.dataframe(df_aset, use_container_width=True, hide_index=True)
-        conn.close()
-
-    else:
-        st.subheader("🗺️ Peta Geografis Terintegrasi Gampong Mesjid Yaman")
-        c1, c2, c3, c4, c5 = st.columns(5)
-        c1.metric("Penduduk Hidup", f"{total_penduduk} Jiwa")
-        c2.metric("Kepala Keluarga", f"{total_kk} KK")
-        c3.metric("Rumah KK Terpetakan", f"{kk_terpetakan} Titik")
-        c4.metric("Data Kematian", f"{total_meninggal} Jiwa")
-        c5.metric("Aset Desa", f"{total_aset} Lokasi")
-
-        col_f1, col_f2, col_f3 = st.columns(3)
-        show_kk = col_f1.checkbox("🏠 Rumah Kepala Keluarga (Biru)", value=True)
-        show_aset = col_f2.checkbox("🏛️ Aset Desa (Hijau)", value=True)
-        show_makam = col_f3.checkbox("🪦 Lokasi Kuburan (Merah Tua)", value=True)
-
-        st.info("💡 **Tips:** Klik titik mana saja pada peta di bawah ini untuk menyalin koordinat Latitude & Longitude secara otomatis.")
-        m = build_map(role=role, show_kk=show_kk, show_aset=show_aset, show_makam=show_makam)
-        map_data = st_folium(m, width=None, height=560)
-
-        if map_data and map_data.get("last_clicked"):
-            clat = map_data["last_clicked"]["lat"]
-            clon = map_data["last_clicked"]["lng"]
-            st.success(f"📍 Koordinat Titik Terklik: **Latitude = `{clat:.6f}`** | **Longitude = `{clon:.6f}`**")
+    if map_data and map_data.get("last_clicked"):
+        clat = map_data["last_clicked"]["lat"]
+        clon = map_data["last_clicked"]["lng"]
+        st.success(f"📍 Koordinat Titik Terklik: **Latitude = `{clat:.6f}`** | **Longitude = `{clon:.6f}`**")
 
 
 # ==========================================
@@ -730,11 +776,6 @@ def page_data_penduduk():
                             lat_baru,
                             lon_baru,
                         ))
-                        if status_baru == "Kepala Keluarga":
-                            conn.execute("""
-                                INSERT OR IGNORE INTO users (username, password_hash, nama_lengkap, role, nik, no_kk)
-                                VALUES (?, ?, ?, 'user', ?, ?)
-                            """, (nik_baru.strip(), hash_pw("123456"), nama_baru.strip().upper(), nik_baru.strip(), kk_baru.strip()))
                         conn.commit()
                         st.success(f"Data **{nama_baru.upper()}** berhasil ditambahkan.")
                     except sqlite3.IntegrityError:
@@ -1160,21 +1201,22 @@ def page_cetak_laporan_excel():
 
 
 # ==========================================
-# HALAMAN MANAJEMEN PENGGUNA (KHUSUS SUPER ADMIN)
+# HALAMAN MANAJEMEN AKUN ADMIN (KHUSUS SUPER ADMIN)
 # ==========================================
-def page_manajemen_user():
-    st.subheader("🔐 Manajemen Entitas Pengguna (Super Admin, Admin & User)")
+def page_manajemen_admin():
+    st.subheader("🔐 Manajemen Akun Perangkat Gampong (Super Admin & Admin)")
     conn = get_conn()
 
-    tab1, tab2 = st.tabs(["👥 Daftar Akun Terdaftar", "➕ Tambah Akun Admin / User"])
+    tab1, tab2 = st.tabs(["👥 Daftar Akun Terdaftar", "➕ Tambah Akun Admin / Super Admin"])
 
     with tab1:
         df_u = pd.read_sql_query("""
             SELECT id AS ID, username AS Username, nama_lengkap AS 'Nama Lengkap',
-                   role AS Role, nik AS NIK, no_kk AS 'Nomor KK',
+                   role AS Role,
                    CASE is_active WHEN 1 THEN 'Aktif' ELSE 'Nonaktif' END AS Status
             FROM users
-            ORDER BY CASE role WHEN 'super_admin' THEN 1 WHEN 'admin' THEN 2 ELSE 3 END, nama_lengkap
+            WHERE role IN ('super_admin', 'admin')
+            ORDER BY CASE role WHEN 'super_admin' THEN 1 ELSE 2 END, nama_lengkap
         """, conn)
         st.dataframe(df_u, use_container_width=True, hide_index=True)
 
@@ -1202,17 +1244,15 @@ def page_manajemen_user():
             u_name = c1.text_input("Username*")
             u_pass = c2.text_input("Password*", type="password")
             u_nama = c1.text_input("Nama Lengkap*")
-            u_role = c2.selectbox("Entitas / Role*", ["admin", "user", "super_admin"])
-            u_nik = c1.text_input("NIK (Wajib jika role = user)")
-            u_kk = c2.text_input("Nomor KK (Wajib jika role = user agar titik rumah tampil)")
+            u_role = c2.selectbox("Entitas / Role*", ["admin", "super_admin"])
             if st.form_submit_button("Buat Akun", type="primary"):
                 if not u_name or not u_pass or not u_nama:
                     st.error("Username, Password, dan Nama Lengkap wajib diisi.")
                 else:
                     try:
                         conn.execute(
-                            "INSERT INTO users (username, password_hash, nama_lengkap, role, nik, no_kk) VALUES (?, ?, ?, ?, ?, ?)",
-                            (u_name.strip(), hash_pw(u_pass), u_nama.strip(), u_role, u_nik.strip() or None, u_kk.strip() or None),
+                            "INSERT INTO users (username, password_hash, nama_lengkap, role) VALUES (?, ?, ?, ?)",
+                            (u_name.strip(), hash_pw(u_pass), u_nama.strip(), u_role),
                         )
                         conn.commit()
                         st.success(f"Akun **{u_name}** ({u_role}) berhasil dibuat.")
@@ -1226,16 +1266,37 @@ def page_manajemen_user():
 # ==========================================
 # ROUTING UTAMA APLIKASI
 # ==========================================
-if st.session_state.user is None:
-    login_page()
+auth_user = st.session_state.auth_user
+
+if auth_user is None:
+    # Mode Warga / User Publik (Langsung tampil tanpa login)
+    with st.sidebar:
+        st.markdown("### 🕌 SIG Gampong Mesjid Yaman")
+        st.write("**Status:** 👤 Warga / Pengunjung Publik")
+        st.caption("Akses terbuka untuk melihat peta lokasi rumah warga dan aset/fasilitas gampong.")
+        st.divider()
+        if st.session_state.show_admin_login:
+            if st.button("🗺️ Kembali ke Peta Publik", use_container_width=True):
+                st.session_state.show_admin_login = False
+                st.rerun()
+        else:
+            if st.button("🔐 Login Admin / Super Admin", use_container_width=True):
+                st.session_state.show_admin_login = True
+                st.rerun()
+
+    if st.session_state.show_admin_login:
+        render_admin_login_form()
+    else:
+        page_publik_warga()
+
 else:
-    user = st.session_state.user
-    role = user["role"]
+    # Mode Terautentikasi (Admin atau Super Admin)
+    role = auth_user["role"]
 
     with st.sidebar:
         st.markdown("### 🕌 SIG Gampong Mesjid Yaman")
-        st.write(f"**Nama:** {user['nama_lengkap']}")
-        role_badge = {"super_admin": "👑 Super Admin", "admin": "🛡️ Admin Gampong", "user": "👤 Warga (User)"}
+        st.write(f"**Nama:** {auth_user['nama_lengkap']}")
+        role_badge = {"super_admin": "👑 Super Admin", "admin": "🛡️ Admin Gampong"}
         st.write(f"**Entitas:** {role_badge.get(role, role)}")
         st.divider()
 
@@ -1248,10 +1309,10 @@ else:
                     "🪦 Data Kematian & Lokasi Kuburan",
                     "🏛️ Aset & Fasilitas Desa",
                     "🖨️ Cetak Laporan Excel",
-                    "🔐 Manajemen Admin & User",
+                    "🔐 Manajemen Akun Admin",
                 ],
             )
-        elif role == "admin":
+        else:
             menu = st.radio(
                 "Menu Navigasi:",
                 [
@@ -1262,28 +1323,22 @@ else:
                     "🖨️ Cetak Laporan Excel",
                 ],
             )
-        else:
-            menu = st.radio(
-                "Menu Navigasi:",
-                [
-                    "🗺️ Peta Rumah & Aset Desa",
-                ],
-            )
 
         st.divider()
-        if st.button("🚪 Logout", use_container_width=True):
-            st.session_state.user = None
+        if st.button("🚪 Logout (Kembali ke Mode Publik)", use_container_width=True):
+            st.session_state.auth_user = None
+            st.session_state.show_admin_login = False
             st.rerun()
 
-    if menu in ("🗺️ Peta Terintegrasi & Dashboard", "🗺️ Peta Rumah & Aset Desa"):
-        page_peta_dan_ringkasan(user)
+    if menu == "🗺️ Peta Terintegrasi & Dashboard":
+        page_peta_admin(auth_user)
     elif menu == "👨‍👩‍👧‍👦 Data Penduduk & Rumah KK":
         page_data_penduduk()
     elif menu == "🪦 Data Kematian & Lokasi Kuburan":
-        page_data_kematian(user)
+        page_data_kematian(auth_user)
     elif menu == "🏛️ Aset & Fasilitas Desa":
         page_aset_desa()
     elif menu == "🖨️ Cetak Laporan Excel":
         page_cetak_laporan_excel()
-    elif menu == "🔐 Manajemen Admin & User":
-        page_manajemen_user()
+    elif menu == "🔐 Manajemen Akun Admin":
+        page_manajemen_admin()
